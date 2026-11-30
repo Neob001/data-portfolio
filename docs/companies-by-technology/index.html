@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Companies Using Snowflake, Salesforce, dbt: Tech Stack API</title>
+<meta name="description" content="Find companies using any of 600+ technologies, read from the open job posts of 19,000+ companies&#x27; career sites: tech stack and job counts per company.">
+<link rel="canonical" href="https://neob001.github.io/data-portfolio/companies-by-technology/">
+<link rel="stylesheet" href="../style.css">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Companies Using Snowflake, Salesforce, dbt: Tech Stack API">
+<meta property="og:description" content="Find companies using any of 600+ technologies, read from the open job posts of 19,000+ companies&#x27; career sites: tech stack and job counts per company.">
+<meta property="og:url" content="https://neob001.github.io/data-portfolio/companies-by-technology/">
+<meta property="og:site_name" content="factpipe Actor Tutorials">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Companies by Technology \u2014 Technographics from Job Posts",
+  "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 19,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
+  "url": "https://neob001.github.io/data-portfolio/companies-by-technology/",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Any (cloud, runs on Apify)",
+  "offers": {
+    "@type": "Offer",
+    "priceCurrency": "USD",
+    "price": "15",
+    "description": "Pay-per-result pricing: $15 per 1,000 company results",
+    "url": "https://apify.com/factpipe/companies-by-technology"
+  }
+}
+</script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="../index.html">factpipe</a>
+    <span class="tagline">Actor tutorials &amp; API examples</span>
+  </div>
+</header>
+<main class="wrap actor-page">
+<h1>Companies by Technology — Technographics from Job Posts</h1>
+<p>Find <strong>companies that use a technology</strong>, such as Snowflake, Salesforce, dbt, Kubernetes, SAP or HubSpot, from what their own job posts say. You get one row per company: which of your technologies its open jobs name and in how many jobs, its wider tech stack (top 15 technologies with categories), its open job count and its careers page. The data comes from the open jobs of <strong>19,000+ companies&#x27; career sites</strong> on Greenhouse, Lever, Ashby, Workable, Recruitee, Workday, Personio, Teamtailor, JazzHR and Pinpoint, refreshed every night. Use it for <strong>sales prospecting and lead generation</strong> (companies hiring Snowflake engineers run Snowflake), <strong>account-based marketing</strong>, <strong>competitive displacement</strong> (who still runs the tool you replace) and <strong>market sizing</strong>. <strong>$15 per 1,000 companies</strong>, and you pay only for the company rows you get.</p>
+<div class="quick-facts"><span class="badge">$15 / 1,000</span><a class="button" href="https://apify.com/factpipe/companies-by-technology" target="_blank" rel="noopener">View on Apify Store</a></div>
+<h2 id="quick-start">Quick start</h2>
+<ol><li>Click <strong>Start</strong> with the prefilled input: <code>technologies: [&quot;Snowflake&quot;]</code>, <code>minJobsMentioning: 2</code>, <code>maxResults: 20</code>. The run takes well under a minute.</li><li>You get the 20 companies with the most open jobs that name Snowflake, each with its tech stack, open jobs and careers page.</li><li>That first run costs at most <strong>$0.30</strong> (20 companies × $0.015), which fits in Apify&#x27;s free monthly credit. Then try <code>[&quot;Salesforce&quot;, &quot;HubSpot&quot;]</code>, <code>[&quot;dbt&quot;, &quot;Snowflake&quot;]</code> with <code>match: &quot;all&quot;</code>, or add <code>countries: [&quot;DE&quot;, &quot;GB&quot;]</code>.</li></ol>
+<h2 id="what-you-get">What you get</h2>
+<p>One flat record per company:</p>
+<pre><code class="language-json">{
+  &quot;company_name&quot;: &quot;Addepto&quot;,
+  &quot;company_board&quot;: &quot;addepto&quot;,
+  &quot;ats&quot;: &quot;recruitee&quot;,
+  &quot;careers_url&quot;: &quot;https://addepto.recruitee.com/&quot;,
+  &quot;boards&quot;: [
+    { &quot;ats&quot;: &quot;recruitee&quot;, &quot;token&quot;: &quot;addepto&quot;, &quot;careers_url&quot;: &quot;https://addepto.recruitee.com/&quot;, &quot;open_jobs&quot;: 10, &quot;jobs_with_text&quot;: 10 }
+  ],
+  &quot;technologies_matched&quot;: [
+    { &quot;technology&quot;: &quot;dbt&quot;, &quot;jobs&quot;: 4 },
+    { &quot;technology&quot;: &quot;Snowflake&quot;, &quot;jobs&quot;: 4 }
+  ],
+  &quot;top_technologies&quot;: [
+    { &quot;technology&quot;: &quot;Databricks&quot;, &quot;category&quot;: &quot;Data warehouse &amp; lakehouse&quot;, &quot;jobs&quot;: 10 },
+    { &quot;technology&quot;: &quot;Microsoft Azure&quot;, &quot;category&quot;: &quot;Cloud platforms &amp; services&quot;, &quot;jobs&quot;: 6 },
+    { &quot;technology&quot;: &quot;Python&quot;, &quot;category&quot;: &quot;Programming languages&quot;, &quot;jobs&quot;: 6 },
+    { &quot;technology&quot;: &quot;Amazon Web Services (AWS)&quot;, &quot;category&quot;: &quot;Cloud platforms &amp; services&quot;, &quot;jobs&quot;: 4 },
+    { &quot;technology&quot;: &quot;Apache Airflow&quot;, &quot;category&quot;: &quot;Data integration &amp; orchestration&quot;, &quot;jobs&quot;: 3 }
+  ],
+  &quot;jobs_mentioning_matched&quot;: 7,
+  &quot;open_jobs_total&quot;: 10,
+  &quot;jobs_with_text&quot;: 10,
+  &quot;sample_job_urls&quot;: [
+    &quot;https://addepto.recruitee.com/o/data-engineer-gcp-snowflake-dbt&quot;,
+    &quot;https://addepto.recruitee.com/o/new-business-manager-united-kingdom&quot;,
+    &quot;https://addepto.recruitee.com/o/data-engineer-azure-data-factory&quot;
+  ],
+  &quot;source_url&quot;: &quot;https://addepto.recruitee.com/api/offers/&quot;,
+  &quot;fetched_at&quot;: &quot;2026-11-16T16:09:06.319Z&quot;
+}</code></pre>
+<p>(A real row from a <code>[&quot;Snowflake&quot;, &quot;dbt&quot;]</code> search on a local build of the index, 2026-11-17. <code>top_technologies</code> is shortened here: the Actor returns up to 15.)</p>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>technologies_matched</code></td><td>Your technologies that the company&#x27;s open jobs name, with the number of jobs naming each, most first</td></tr><tr><td><code>jobs_mentioning_matched</code></td><td>Open jobs naming at least one of your technologies (each job counted once)</td></tr><tr><td><code>top_technologies</code></td><td>The company&#x27;s tech stack as its job posts describe it: up to 15 technologies with category and job count, whatever you searched for</td></tr><tr><td><code>open_jobs_total</code></td><td>All open jobs of the company in tonight&#x27;s index</td></tr><tr><td><code>jobs_with_text</code></td><td>Open jobs whose full description was read. Lower than <code>open_jobs_total</code> where the platform&#x27;s job list has no descriptions (Workday career sites: titles only), so a technology can only be found in the job title there</td></tr><tr><td><code>sample_job_urls</code></td><td>Up to 3 public job posts that name your technologies, to check the context</td></tr><tr><td><code>company_board</code>, <code>ats</code>, <code>careers_url</code>, <code>source_url</code>, <code>boards</code></td><td>The company&#x27;s job board(s): token, applicant tracking system, public careers page and the ATS API or feed it was read from</td></tr></tbody></table></div>
+<p><strong>Company data only.</strong> Rows describe employers and the technologies their job posts name. No person data: no recruiter, hiring-manager or employee names, e-mails or profiles.</p>
+<h2 id="use-cases">Use cases</h2>
+<ul><li><strong>Sales prospecting</strong>: companies hiring people who work with your product&#x27;s ecosystem are your best leads. A company whose jobs name Snowflake and dbt is building a modern data stack and buys data-quality, observability and BI tools; one naming Salesforce and Outreach in many sales jobs buys sales tooling.</li><li><strong>Competitive displacement</strong>: list companies whose jobs still name the tool you replace (<code>[&quot;Tableau&quot;]</code>, <code>[&quot;Jenkins&quot;]</code>, <code>[&quot;Oracle Database&quot;]</code>) and reach out with a migration offer.</li><li><strong>Account-based marketing</strong>: check your target accounts with <code>companies</code> and see their whole stack in <code>top_technologies</code>.</li><li><strong>Partner and agency sales</strong>: consultancies find companies hiring for SAP S/4HANA, Salesforce, ServiceNow or Workday projects.</li><li><strong>Market research</strong>: how many companies in Germany name Databricks vs Snowflake, or Kubernetes vs ECS, this month.</li></ul>
+<h2 id="code-examples">Copy-paste code examples</h2>
+<p>Every example runs the Actor and fetches its results in one call. Swap
+<code>YOUR_APIFY_TOKEN</code> for your own token from the
+<a href="https://console.apify.com/settings/integrations">Apify Console integrations page</a>,
+and edit the input to fit your own data.</p>
+<p><a class="button" href="https://apify.com/factpipe/companies-by-technology" target="_blank" rel="noopener">Run it in the Apify Console &rarr;</a></p>
+
+<h3>cURL</h3>
+<pre><code class="language-bash">curl &quot;https://api.apify.com/v2/acts/factpipe~companies-by-technology/run-sync-get-dataset-items?token=YOUR_APIFY_TOKEN&quot; \
+  -X POST \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{&quot;technologies&quot;: [&quot;Snowflake&quot;], &quot;minJobsMentioning&quot;: 2, &quot;maxResults&quot;: 20}&#x27;</code></pre>
+
+<h3>Python (apify-client)</h3>
+<pre><code class="language-python">from apify_client import ApifyClient
+
+client = ApifyClient(&quot;YOUR_APIFY_TOKEN&quot;)
+
+run_input = {
+  &quot;technologies&quot;: [
+    &quot;Snowflake&quot;
+  ],
+  &quot;minJobsMentioning&quot;: 2,
+  &quot;maxResults&quot;: 20
+}
+
+run = client.actor(&quot;factpipe/companies-by-technology&quot;).call(run_input=run_input)
+
+for item in client.dataset(run[&quot;defaultDatasetId&quot;]).iterate_items():
+    print(item)
+</code></pre>
+
+<h3>JavaScript (apify-client)</h3>
+<pre><code class="language-javascript">import { ApifyClient } from &#x27;apify-client&#x27;;
+
+const client = new ApifyClient({ token: &#x27;YOUR_APIFY_TOKEN&#x27; });
+
+const input = {
+  &quot;technologies&quot;: [
+    &quot;Snowflake&quot;
+  ],
+  &quot;minJobsMentioning&quot;: 2,
+  &quot;maxResults&quot;: 20
+};
+
+const run = await client.actor(&#x27;factpipe/companies-by-technology&#x27;).call(input);
+
+const { items } = await client.dataset(run.defaultDatasetId).listItems();
+console.log(items);
+</code></pre>
+<h2 id="input">Input</h2>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead><tbody><tr><td><code>technologies</code></td><td>string[]</td><td>Names or common aliases, case-insensitive: &quot;Snowflake&quot;, &quot;Google BigQuery&quot;, &quot;k8s&quot;, &quot;golang&quot;, &quot;C#&quot;, &quot;Power BI&quot; (up to 50). Unknown names are reported with suggestions</td></tr><tr><td><code>match</code></td><td><code>any</code> \</td><td><code>all</code></td><td>Default <code>any</code>. <code>all</code>: the company&#x27;s jobs name every technology (not necessarily in one job)</td></tr><tr><td><code>countries</code></td><td>string[]</td><td>Only count jobs in these countries: ISO codes (<code>US</code>, <code>GB</code>, <code>DE</code>) or English names</td></tr><tr><td><code>locations</code></td><td>string[]</td><td>Only count jobs in these places, as written in the posting (&quot;London&quot;, &quot;California&quot;)</td></tr><tr><td><code>departments</code></td><td>string[]</td><td>Only count jobs whose department or team contains one of these words (&quot;Engineering&quot;, &quot;Data&quot;)</td></tr><tr><td><code>minJobsMentioning</code></td><td>integer</td><td>Default 1. Only companies with at least this many open jobs naming the technologies</td></tr><tr><td><code>companies</code></td><td>string[]</td><td>Only these companies (names or board tokens). Without <code>technologies</code>, each row lists every technology the company&#x27;s jobs name</td></tr><tr><td><code>maxResults</code></td><td>integer</td><td>Default 100 company rows, most jobs mentioning the technologies first</td></tr></tbody></table></div>
+<p><strong>How it works.</strong> Every night we read the open jobs of every career site in our directory through the platforms&#x27; public job APIs and feeds (see Sources). While the full description of each job is still in memory, a fixed dictionary of <strong>600+ technologies</strong> in 27 categories is matched against its title and description, and the counts are stored per company. The Actor reads those counts (one small file, a few MB) and aggregates them. No language model and no guessing: the same post always gives the same technologies.</p>
+<p><strong>Precision first.</strong> Ambiguous names are only counted in technical context:</p>
+<ul><li><code>Go</code>, <code>R</code>, <code>C</code>, <code>Rust</code>, <code>Swift</code>, <code>Spark</code>, <code>Chef</code>, <code>Puppet</code>, <code>Helm</code> and similar words count only when they appear in a list next to other technologies (&quot;Python, Go and Rust&quot;), and only when the same post also names a related technology; &quot;ready to go&quot;, &quot;R&amp;D&quot;, &quot;(C) 2025&quot;, &quot;Series C&quot; never count.</li><li><code>Excel</code> the verb, <code>Tableau</code> in French (&quot;tableau de bord&quot;), DBT therapy, &quot;snowflake schema&quot;, HVAC airflow, Jenkins the surname, &quot;Workday&quot; the noun, GCP in pharma (Good Clinical Practice) and LLM the law degree are excluded.</li><li>A vendor&#x27;s own career site is not counted as a user of its own product (Snowflake&#x27;s jobs naming Snowflake), nor are investor mentions (&quot;backed by Salesforce Ventures&quot;) or alumni mentions (&quot;ex-Stripe&quot;).</li><li><code>sample_job_urls</code> lets you check the context yourself.</li></ul>
+<h2 id="pricing">Pricing</h2>
+<div class="table-wrap"><table><thead><tr><th>Event</th><th>Price</th><th>Meaning</th></tr></thead><tbody><tr><td><code>company-result</code></td><td><strong>$15 per 1,000</strong> ($0.015 each)</td><td>One company row delivered. <strong>No start fee.</strong> Runs with no matching company are never charged.</td></tr></tbody></table></div>
+<p>Example: 2,000 companies cost <strong>$30</strong>. Set a maximum charge per run in Apify, and the Actor stops cleanly when it is reached.</p>
+<h2 id="use-with-ai-agents-mcp">Use with AI agents (MCP)</h2>
+<p>AI agents can find, run and pay for this Actor on their own; nothing to set up on our side.</p>
+<ul><li><strong>Connect:</strong> add <code>https://mcp.apify.com?tools=factpipe/companies-by-technology</code> to Claude, ChatGPT, Cursor, VS Code or any other MCP client and sign in with your Apify account. The agent sees the input schema, a description of every output field and this README.</li><li><strong>Example:</strong> &quot;Which companies in the UK use both Snowflake and dbt?&quot; becomes the input <code>{&quot;technologies&quot;: [&quot;Snowflake&quot;, &quot;dbt&quot;], &quot;match&quot;: &quot;all&quot;, &quot;countries&quot;: [&quot;GB&quot;], &quot;maxResults&quot;: 20}</code>.</li><li><strong>Cap the spend:</strong> pass <code>maxTotalChargeUsd</code> when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the companies already delivered; you are never charged above it.</li><li><strong>Output:</strong> flat JSON with the same fields on every run, read from the source by fixed rules (no language model, no estimates), so results can be cited as they are. <code>allFieldsDatasetUrl</code> in the run output has every field; <code>resultsDatasetUrl</code> has the table columns.</li></ul>
+<h2 id="coverage">Coverage</h2>
+<p>The nightly index holds <strong>790,000+ open jobs from 19,000+ career sites</strong>. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. <strong>Workday</strong> career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it (&quot;Salesforce Administrator&quot;, &quot;SAP FICO Consultant&quot;); <code>jobs_with_text</code> shows this per company. JazzHR descriptions are filled in over several nights.</p>
+<p>A technology named in a job post means the company works with it, plans to, or (for agencies and consultancies) serves clients who do; it is a signal, not an audited inventory.</p>
+<h2 id="sources-and-terms">Sources and terms</h2>
+<p>Only official, public, unauthenticated job-board APIs and feeds that the ATS vendors publish for displaying and syndicating open jobs, plus public career pages where a platform has no feed (JazzHR job pages&#x27; schema.org JobPosting data). robots.txt is checked for every career-site host. No logins, no LinkedIn. The job descriptions themselves are not published by this Actor; only the technology counts per company are.</p>
+<h2 id="factpipe-jobs-hiring-data">factpipe Jobs &amp; Hiring Data</h2>
+<p>These Actors share the same nightly index:</p>
+<ul><li><a href="../companies-by-technology/">Companies by Technology</a> (this Actor): companies whose job posts name a technology, with their tech stack.</li><li><a href="../companies-hiring/">Companies Hiring</a>: one row per company hiring for a role, as sales leads or market research.</li><li><a href="../ats-jobs-feed/">Jobs Feed API</a>: every job, every filter, ranked by relevance (to see the individual jobs behind a row).</li><li><a href="../jobs-bulk-feed/">Bulk Job Postings Feed</a>: every new job every day as one bulk feed.</li></ul>
+<h2 id="faq">FAQ</h2>
+<p><strong>How is this different from website technology lookups?</strong><br>
+Website scanners see the scripts on a public web page (analytics tags, CMS). Job posts reveal the internal stack that never shows on a website: the data warehouse, ERP, CRM, cloud, languages and DevOps tools a team works with every day.</p>
+<p><strong>Does it give me contact people?</strong><br>
+No, by design. It gives company-level signals and the careers page. Pair it with your own CRM or enrichment tool for contacts.</p>
+<p><strong>Why does a company with many jobs show few matches?</strong><br>
+Either its jobs don&#x27;t name your technology, or its career site lists titles only (Workday; see <code>jobs_with_text</code>).</p>
+<p><strong>How fresh is it?</strong><br>
+The index is rebuilt every night. <code>fetched_at</code> is when the company&#x27;s board was read.</p>
+<p><strong>Which technologies are covered?</strong><br>
+600+ in 27 categories: data warehouses, data integration and orchestration, databases, BI, product analytics, AI/ML, cloud, DevOps, observability, security, languages, frameworks, mobile, testing, CRM and sales tools, marketing automation, support, e-commerce and payments, ERP and finance, HR and payroll, collaboration, design and CAD, IT infrastructure, low-code and RPA, embedded and hardware, healthcare IT. If a name is not recognised, the run says so and suggests close matches.</p>
+<p><strong>Can I get the individual jobs?</strong><br>
+Yes: run <a href="../ats-jobs-feed/">Jobs Feed API</a> with <code>companies</code> set to the companies you picked and the technology as a keyword.</p>
+<h2 id="reliability">Reliability</h2>
+<p>Deterministic rules, golden tests on tricky negatives, retries with backoff when reading the index, and a <code>RUN_SUMMARY</code> record on every run (rows, charged events, unknown technologies, index build time).</p>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p><a href="../index.html">All factpipe Actor tutorials</a> &middot; <a href="https://apify.com/factpipe" target="_blank" rel="noopener">factpipe on Apify</a></p>
+    <p class="muted">Generated from each Actor's README. Pricing shown is pay-per-result; see the Apify Console for current details.</p>
+  </div>
+</footer>
+</body>
+</html>
