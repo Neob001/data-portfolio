@@ -97,9 +97,12 @@ jobs:
       # Step limit 200 min (was 140): with Workday from the Mac file the step takes ~116 min; when that file is missing or
       # stale the cloud Workday fallback (429 pauses) pushed it past 140 on 2026-11-28 and 11-29, and the whole build was
       # lost (no publish). Job limit 350 = validation ~30 + build <= 200 + publish ~2.
+      # --fetch-budget-min 150: every queue (also the unbudgeted Greenhouse/Lever/Ashby/Workable/Recruitee) stops starting
+      # boards at 150 min, so with ~25 min dedupe/shard the step ends inside 200 even when one platform slows down (11-30:
+      # timed out at 200 with a fresh Mac file). build_report.queue_minutes shows which queue was slow.
       - name: Build slim index
         timeout-minutes: 200
-        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 72
+        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 72 --fetch-budget-min 150
 
       - name: Save validation state
         if: always()

@@ -104,6 +104,10 @@ const { values: args } = parseArgs({
     'teamtailor-max-jobs': { type: 'string', default: '1000' }, // newest-first pages of 100 per Teamtailor site
     'jazzhr-budget-min': { type: 'string', default: '80' }, // stop starting JazzHR boards after this long
     'pinpoint-budget-min': { type: 'string', default: '30' }, // stop starting Pinpoint boards after this long
+    // Every queue (also Greenhouse, Lever, Ashby, Workable, Recruitee, which have no budget of their own) stops starting
+    // boards after this long, so the build always reaches the publish step inside the workflow's step limit even when
+    // one platform slows down (2026-11-28..30: three builds lost to the step limit). 0 = no overall limit.
+    'fetch-budget-min': { type: 'string', default: '0' },
     'jazzhr-max-details': { type: 'string', default: '15' }, // new job pages read per JazzHR board per night
     'pinpoint-max-details': { type: 'string', default: '10' }, // new job pages read per Pinpoint board per night
     'jazzhr-refresh-days': { type: 'string', default: '7' }, // re-read an unchanged JazzHR board after this long
@@ -445,6 +449,11 @@ async function main() {
     personio: t0 + (Number(args['personio-budget-min']) || 45) * 60000,
     teamtailor: t0 + (Number(args['teamtailor-budget-min']) || 45) * 60000,
   };
+  const fetchBudgetMin = Number(args['fetch-budget-min']) || 0;
+  if (fetchBudgetMin > 0) {
+    for (const a of queues.keys()) queueEndsAt[a] = Math.min(queueEndsAt[a] ?? Infinity, t0 + fetchBudgetMin * 60000);
+  }
+  const queueDone = (a) => { (stats.queue_minutes ||= {})[a] = Math.round((Date.now() - t0) / 6000) / 10; };
   const wdCfg = {
     maxJobs: Number(args['workday-max-jobs']) || 300,
     siteBudgetMs: (Number(args['workday-site-budget-s']) || 90) * 1000,
@@ -624,6 +633,7 @@ async function main() {
         if (done % 200 === 0) console.error(`  ${done}/${boards.length} boards, ${writer.rawJobs} jobs, ${((Date.now() - t0) / 1000).toFixed(0)}s`);
       }
     }));
+    queueDone(ats);
     if (!HOSTED_ATS.has(ats)) return;
     // Pass 2 (JazzHR / Pinpoint): job pages of jobs not read on an earlier night, while the queue's budget lasts:
     // first the boards read tonight, then unchanged boards (sitemaps) that still have jobs without page data. Every
@@ -668,6 +678,7 @@ async function main() {
         if (it.read) { stats.ok += 1; s.boards += 1; s.jobs += jobs.length; } else { h.carried_boards += 1; h.carried_jobs += jobs.length; }
       }
     }));
+    queueDone(ats); // incl. pass 2
   }));
 
   // Unchanged JazzHR boards (same live jobs in tonight's sitemaps, read < --jazzhr-refresh-days ago).
@@ -703,6 +714,8 @@ async function main() {
     workday_limits: { max_jobs_per_site: wdCfg.maxJobs, site_budget_s: wdCfg.siteBudgetMs / 1000, queue_budget_min: (wdCfg.endsAt - t0) / 60000 },
     queue_budget_min: Object.fromEntries(Object.entries(queueEndsAt).map(([a, at]) => [a, (at - t0) / 60000])),
     boards_skipped_budget_by_ats: stats.skipped_budget_by_ats || {},
+    fetch_budget_min: fetchBudgetMin || null,
+    queue_minutes: stats.queue_minutes || {}, // when each platform's queue finished (minutes after start): finds the slow one
     by_ats: stats.by_ats,
     hosted: hostedReport,
     boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null,
