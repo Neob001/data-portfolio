@@ -74,7 +74,8 @@ jobs:
       # Workday since 2026-11-16 answers robots.txt with HTTP 429 to cloud IPs (GitHub runners, Apify), 200 to the owner's
       # Mac. scripts/jobs_index/workday_local.sh reads every Workday site there (same code + robots.txt rule + pacing) and
       # force-pushes the result to the data-only branch workday-data. The build adds those boards (--boards-from) when the
-      # file is complete, <= 36 h old and has >= 500 boards; otherwise it fetches Workday itself as before.
+      # file is complete, <= 72 h old (owner OK 2026-11-30; was 36 h) and has >= 500 boards; otherwise it fetches Workday
+      # itself as before.
       - name: Fetch Workday boards read on the owner's Mac (branch workday-data)
         continue-on-error: true
         run: |
@@ -93,9 +94,12 @@ jobs:
       # 2 requests/s), each inside its own budget (80 / 30 min, so they end well before Workday/Workable at ~100 min and add
       # only dedupe/shard time, ~1-2 min). Their state (list results + job-page details) is cached in state/hosted/, so after
       # the first nights only JazzHR boards whose jobs changed in the public sitemaps and job pages of new jobs are read.
+      # Step limit 200 min (was 140): with Workday from the Mac file the step takes ~116 min; when that file is missing or
+      # stale the cloud Workday fallback (429 pauses) pushed it past 140 on 2026-11-28 and 11-29, and the whole build was
+      # lost (no publish). Job limit 350 = validation ~30 + build <= 200 + publish ~2.
       - name: Build slim index
-        timeout-minutes: 140
-        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz
+        timeout-minutes: 200
+        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 72
 
       - name: Save validation state
         if: always()
