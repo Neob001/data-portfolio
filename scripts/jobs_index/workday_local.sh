@@ -5,12 +5,14 @@
 # request from the owner's Mac gets 200, so the cloud build lost ~4,000 Workday sites (~350k jobs). This script runs the
 # SAME build_index.mjs code (robots.txt rule R1 per host, same pacing and 429 backoff, newest 500 jobs per site) with
 # --ats workday --emit-boards, and force-pushes the file to the data-only branch `workday-data`. The nightly workflow
-# reads that branch and adds those boards with --boards-from (file must be complete, <= 36 h old, >= 500 boards;
+# reads that branch and adds those boards with --boards-from (file must be complete, <= 72 h old, >= 500 boards;
 # otherwise it fetches Workday itself, as before).
 #
 #   scripts/jobs_index/workday_local.sh            # full run (~1.5-2.5 h), then push
 #   scripts/jobs_index/workday_local.sh --no-push  # run only (tests)
 #   WORKDAY_LIMIT=30 scripts/jobs_index/workday_local.sh --no-push   # small smoke run
+#   scripts/jobs_index/workday_local.sh --if-due   # launchd (twice a day): skip when pushed < 20 h ago or in
+#                                                  # Workday's Saturday maintenance window
 #
 # Zero-token. Needs node >= 22, git, the deploy key ~/.ssh/data_portfolio_deploy. Never touches the repo's working tree:
 # the code comes from a detached worktree of origin/main, the data commit is made in a separate bare repo.
@@ -22,11 +24,23 @@ unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy
 REPO=${0:A:h:h:h}
 WORK=${WORKDAY_LOCAL_DIR:-$HOME/Library/Caches/factpipe-workday}
 export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/data_portfolio_deploy -o BatchMode=yes"
-PUSH=1; [[ "${1:-}" == "--no-push" ]] && PUSH=0
+PUSH=1; IF_DUE=0
+for a in "$@"; do case $a in --no-push) PUSH=0;; --if-due) IF_DUE=1;; *) print -r -- "WORKDAY_LOCAL FAIL unknown option $a"; exit 2;; esac; done
 MIN_BOARDS=${WORKDAY_MIN_BOARDS:-500}
 fail() { print -r -- "WORKDAY_LOCAL FAIL $*"; exit 1; }
 
 mkdir -p "$WORK" || fail "cannot create $WORK"
+# --if-due (launchd runs this at 13:00 and 17:00 local and again on wake after a missed time): one push a day is enough,
+# and nothing useful comes back during Workday's weekly maintenance (Saturday ~06:30-11:30 UTC).
+if (( IF_DUE )); then
+  if [[ -r "$WORK/last_pushed" ]]; then
+    read _B _TS < "$WORK/last_pushed"
+    AGE_H=$(( ($(date +%s) - ${_TS:-0}) / 3600 ))
+    if (( AGE_H < 20 )); then print -r -- "WORKDAY_LOCAL SKIP pushed ${AGE_H} h ago"; exit 0; fi
+  fi
+  DOW=$(date -u +%u); HM=$(date -u +%H%M)
+  if (( DOW == 6 && 10#$HM >= 630 && 10#$HM < 1130 )); then print -r -- "WORKDAY_LOCAL SKIP Workday Saturday maintenance window"; exit 0; fi
+fi
 # One run at a time.
 if ! mkdir "$WORK/lock" 2>/dev/null; then
   if [[ -n "$(find "$WORK/lock" -maxdepth 0 -mmin +360 2>/dev/null)" ]]; then rm -rf "$WORK/lock"; mkdir "$WORK/lock"; else fail "another run is in progress ($WORK/lock)"; fi
@@ -65,12 +79,12 @@ MIN_REQ=$MIN_BOARDS; [[ -n "${WORKDAY_LIMIT:-}" ]] && MIN_REQ=1
 (( BOARDS >= MIN_REQ )) || fail "only $BOARDS boards read (< $MIN_REQ); not pushed (rate-limited: $RL)"
 # Shrink guard: a run that reads far fewer boards than the last pushed one (Workday's weekly maintenance, Friday
 # ~23:00-03:00 Pacific, answers ERR_TENANT_OUTAGE / an HTML page for robots.txt, which rule R1 skips) must not replace
-# a still-usable file. Only while that file is < 36 h old (the build ignores older ones anyway, so then push).
+# a still-usable file. Only while that file is < 72 h old (the build ignores older ones anyway, so then push).
 LAST="$WORK/last_pushed"   # "<boards> <epoch seconds>" of the last push
 SHRINK_PCT=${WORKDAY_SHRINK_PCT:-60}
 if (( PUSH )) && [[ -z "${WORKDAY_LIMIT:-}" && -z "${WORKDAY_FORCE_PUSH:-}" && -r "$LAST" ]]; then
   read LAST_BOARDS LAST_TS < "$LAST"
-  if (( ${LAST_BOARDS:-0} > 0 && $(date +%s) - ${LAST_TS:-0} < 36 * 3600 && BOARDS * 100 < LAST_BOARDS * SHRINK_PCT )); then
+  if (( ${LAST_BOARDS:-0} > 0 && $(date +%s) - ${LAST_TS:-0} < 72 * 3600 && BOARDS * 100 < LAST_BOARDS * SHRINK_PCT )); then
     fail "only $BOARDS boards read vs $LAST_BOARDS on the last push (< ${SHRINK_PCT}%; Workday maintenance or outage?); previous file kept, not pushed (WORKDAY_FORCE_PUSH=1 overrides)"
   fi
 fi
