@@ -1784,7 +1784,7 @@
       "notes": "Draft on branch claude/tenders-index. Index not yet published (workflow runs only on main). Keep eu-ted-tenders-monitor and sam-gov-contracts live until this replaces them.",
       "staging_validated": false,
       "monetization_configured": false,
-      "staging_started_at": null
+      "staging_started_at": "2026-11-30T09:47:20Z"
     }
   },
   "apify_account": "factpipe",
