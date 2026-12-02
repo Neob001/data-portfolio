@@ -19,7 +19,7 @@
 #
 # Zero-token. Needs node >= 22, git, the deploy key ~/.ssh/data_portfolio_deploy. Never touches the repo's working tree:
 # the code comes from a detached worktree of origin/main, the data commit is made in a separate bare repo.
-# Last line of output: "WORKDAY_LOCAL OK <boards> boards / <jobs> jobs ..." or "WORKDAY_LOCAL FAIL <reason>".
+# Last line of output: "WORKDAY_LOCAL OK <boards> boards / <jobs> jobs, fresh <ATSs>, kept <ATSs> ..." or "WORKDAY_LOCAL FAIL <reason>".
 set -u
 setopt pipefail
 unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy
@@ -76,27 +76,28 @@ node --max-old-space-size=4096 "$WORK/src/scripts/jobs_index/build_index.mjs" --
   || fail "build_index.mjs exited $? (see $WORK/last_run.log)"
 MINS=$(( (SECONDS - T0) / 60 ))
 
-# 3. Sanity: complete file with enough boards.
-END=$(gunzip -c "$OUT.tmp" | tail -1)
-[[ "$END" == *'"_end":true'* ]] || fail "emitted file has no _end line"
-read BOARDS JOBS RL WD_BOARDS WL_BOARDS WL_RL <<< "$(print -r -- "$END" | python3 -c 'import json,sys; e=json.load(sys.stdin); b=e["by_ats"]; w=b.get("workday",{}); k=b.get("workable",{}); print(e["boards"], e["jobs"], w.get("rate_limited",0), w.get("boards",0), k.get("boards",0), k.get("rate_limited",0))')"
-MIN_REQ=$MIN_BOARDS; [[ -n "${WORKDAY_LIMIT:-}" ]] && MIN_REQ=1
-# Workday decides whether the file is pushed; a too-small Workable part is left out by the build itself (per-platform minimum).
-(( WD_BOARDS >= MIN_REQ )) || fail "only $WD_BOARDS Workday boards read (< $MIN_REQ); not pushed (rate-limited: $RL)"
-# Shrink guard: a run that reads far fewer boards than the last pushed one (Workday's weekly maintenance, Friday
-# ~23:00-03:00 Pacific, answers ERR_TENANT_OUTAGE / an HTML page for robots.txt, which rule R1 skips) must not replace
-# a still-usable file. Only while that file is < 72 h old (the build ignores older ones anyway, so then push).
-LAST="$WORK/last_pushed"   # "<boards> <epoch seconds>" of the last push
+# 3. Per platform: use the fresh part when it is complete and large enough (Workday also must not shrink below
+# SHRINK_PCT of the last pushed Workday count: Workday's weekly maintenance, Friday ~23:00-03:00 Pacific, answers
+# ERR_TENANT_OUTAGE / an HTML page for robots.txt, which rule R1 skips); otherwise keep that platform's part of the
+# last pushed file while it is <= 72 h old (the build checks the age per platform). Nothing fresh -> nothing pushed.
+LAST="$WORK/last_pushed"   # "<Workday boards> <epoch seconds>" of the last push with a fresh Workday part
 SHRINK_PCT=${WORKDAY_SHRINK_PCT:-60}
-if (( PUSH )) && [[ -z "${WORKDAY_LIMIT:-}" && -z "${WORKDAY_FORCE_PUSH:-}" && -r "$LAST" ]]; then
+MIN_REQ=$MIN_BOARDS; [[ -n "${WORKDAY_LIMIT:-}" ]] && MIN_REQ=1
+LAST_WD=0
+if [[ -z "${WORKDAY_LIMIT:-}" && -z "${WORKDAY_FORCE_PUSH:-}" && -r "$LAST" ]]; then
   read LAST_BOARDS LAST_TS < "$LAST"
-  if (( ${LAST_BOARDS:-0} > 0 && $(date +%s) - ${LAST_TS:-0} < 72 * 3600 && WD_BOARDS * 100 < LAST_BOARDS * SHRINK_PCT )); then
-    fail "only $WD_BOARDS Workday boards read vs $LAST_BOARDS on the last push (< ${SHRINK_PCT}%; Workday maintenance or outage?); previous file kept, not pushed (WORKDAY_FORCE_PUSH=1 overrides)"
-  fi
+  (( $(date +%s) - ${LAST_TS:-0} < 72 * 3600 )) && LAST_WD=${LAST_BOARDS:-0}
 fi
-mv -f "$OUT.tmp" "$OUT"
+OLD_ARG=(); [[ -r "$OUT" && -z "${WORKDAY_LIMIT:-}" ]] && OLD_ARG=(--old "$OUT")
+MERGE=$(python3 "$WORK/src/scripts/jobs_index/merge_boards_file.py" --new "$OUT.tmp" "${OLD_ARG[@]}" --out "$OUT.merged" \
+  --min-boards "$MIN_REQ" --last-workday "$LAST_WD" --shrink-pct "$SHRINK_PCT"); RC=$?
+rm -f "$OUT.tmp"
+(( RC == 2 )) && fail "emitted file incomplete ($MERGE)"
+(( RC == 0 )) || fail "no platform read enough boards; previous file kept, not pushed ($MERGE)"
+read BOARDS JOBS FRESH KEPT WD_FRESH WD_BOARDS RL <<< "$(print -r -- "$MERGE" | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["boards"], m["jobs"], ",".join(m["fresh"]) or "-", ",".join(m["kept"]) or "-", int("workday" in m["fresh"]), m["new_by_ats"].get("workday",0), json.dumps(m["new_rate_limited"],separators=(",",":")))')"
+mv -f "$OUT.merged" "$OUT"
 SIZE=$(( $(stat -f %z "$OUT") / 1024 / 1024 ))
-SUMMARY="$BOARDS boards / $JOBS jobs (Workday $WD_BOARDS, Workable $WL_BOARDS), ${SIZE} MB, ${MINS} min, rate-limited $RL (Workable $WL_RL), code $SRC_SHA"
+SUMMARY="$BOARDS boards / $JOBS jobs, fresh $FRESH, kept from last push $KEPT, ${SIZE} MB, ${MINS} min, rate-limited $RL, code $SRC_SHA"
 
 # 4. Push to the data-only branch (orphan, one commit, force) from a separate bare repo.
 if (( PUSH )); then
@@ -109,7 +110,7 @@ if (( PUSH )); then
   TREE=$(printf '100644 blob %s\tworkday_boards.jsonl.gz\n' "$BLOB" | "${D[@]}" mktree) || fail "mktree"
   COMMIT=$("${D[@]}" commit-tree "$TREE" -m "workday boards $(date -u +%Y-%m-%dT%H:%M:%SZ): $SUMMARY") || fail "commit-tree"
   "${D[@]}" push -q --force origin "${COMMIT}:refs/heads/workday-data" || fail "git push workday-data"
-  print -r -- "$WD_BOARDS $(date +%s)" > "$LAST"   # Workday boards: the shrink guard compares Workday only
+  (( WD_FRESH )) && print -r -- "$WD_BOARDS $(date +%s)" > "$LAST"   # the shrink guard compares fresh Workday reads
   "${D[@]}" prune --expire=now >/dev/null 2>&1   # only this script writes to data.git
   print -r -- "WORKDAY_LOCAL OK $SUMMARY, pushed workday-data ${COMMIT:0:7}"
 else

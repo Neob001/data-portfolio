@@ -333,13 +333,18 @@ export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now 
     if (o?.board?.ats && o.board.token && Array.isArray(o.jobs)) items.push(o);
   }
   if (!end) return { ok: false, reason: 'incomplete (no _end line)', items: [] };
-  const ageH = (now - Date.parse(end.built_at)) / 3600000;
-  if (!(ageH <= maxAgeH)) return { ok: false, reason: `stale: built ${end.built_at} (${ageH.toFixed(1)} h > ${maxAgeH} h)`, end, items: [] };
-  // minBoards applies per ATS (the file may hold several, e.g. Workday + Workable read on the Mac): an ATS with fewer
-  // boards is left out (the build fetches it itself, as usual) and the others are still used.
+  // Age and minBoards apply per ATS (the file may hold several, e.g. Workday + Workable read on the Mac, each with its
+  // own read time in built_at_by_ats): a stale or too-small ATS is left out (the build fetches it itself, as usual)
+  // and the others are still used.
+  const ageOf = (a) => (now - Date.parse(end.built_at_by_ats?.[a] || end.built_at)) / 3600000;
   const perAts = {};
   for (const it of items) perAts[it.board.ats] = (perAts[it.board.ats] || 0) + 1;
-  const dropped = Object.fromEntries(Object.entries(perAts).filter(([, n]) => n < minBoards));
+  const stale = Object.keys(perAts).filter((a) => !(ageOf(a) <= maxAgeH));
+  if (!items.length ? !(ageOf(null) <= maxAgeH) : stale.length === Object.keys(perAts).length) {
+    const a = stale[0] ?? null;
+    return { ok: false, reason: `stale: built ${end.built_at_by_ats?.[a] || end.built_at} (${ageOf(a).toFixed(1)} h > ${maxAgeH} h)`, end, items: [] };
+  }
+  const dropped = Object.fromEntries(Object.entries(perAts).filter(([a, n]) => n < minBoards || stale.includes(a)));
   if (!items.length || Object.keys(dropped).length === Object.keys(perAts).length) {
     return { ok: false, reason: `too few boards: ${items.length} < ${minBoards}`, end, items: [], dropped };
   }
@@ -381,7 +386,7 @@ async function main() {
     if (fromFile.ok) {
       boards = boards.filter((b) => !fromFile.ats.includes(b.ats));
       console.error(`boards from ${args['boards-from']}: ${fromFile.items.length} boards (${fromFile.ats.join(', ')}, built ${fromFile.end.built_at}) - not fetched tonight`);
-      for (const [a, n] of Object.entries(fromFile.dropped || {})) console.error(`boards from ${args['boards-from']}: ${a} left out (${n} boards < ${Number(args['boards-from-min-boards']) || 0}) - fetched as usual`);
+      for (const [a, n] of Object.entries(fromFile.dropped || {})) console.error(`boards from ${args['boards-from']}: ${a} left out (${n} boards; too few or older than ${Number(args['boards-from-max-age-h']) || 36} h) - fetched as usual`);
     } else {
       console.error(`boards from ${args['boards-from']} NOT used (${fromFile.reason}) - fetching as usual`);
     }
