@@ -129,3 +129,6 @@ Replies are NEVER posted without a tick. Standing decision 2026-09-12.
 
 ## 2026-12-01
 (no drafts today. demand_monitor: 1 new raw hit, 0 passed the filters: MHSanaei/3x-ui#7331 is an internal performance ticket about that project's own client export code, not a data request, matched on keywords only. Marked filtered. No have matches, no DC proposals. Coverage gaps this run: 3 Stack Exchange queries returned HTTP 400 and 5 returned HTTP 429, and the Apify forum search returned non-JSON on both attempts. No owner ticks pending.)
+
+## 2026-12-02
+(no drafts today. demand_monitor: 2 new raw hits, 0 passed the filters: Dans-Plugins/Currencies#326 "Post 3.12.0 to SpigotMC" is a release chore, and databricks/terraform-provider-databricks#6336 is a feature request for that provider's lineage resources, not a public-data request; both matched on keywords only. Both marked filtered. No have matches, no DC proposals. Apify forum still returns non-JSON. No owner ticks pending.)
