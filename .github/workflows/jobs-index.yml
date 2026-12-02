@@ -75,7 +75,8 @@ jobs:
       # Mac. scripts/jobs_index/workday_local.sh reads every Workday site there (same code + robots.txt rule + pacing) and
       # force-pushes the result to the data-only branch workday-data. The build adds those boards (--boards-from) when the
       # file is complete, <= 72 h old (owner OK 2026-11-30; was 36 h) and has >= 500 boards; otherwise it fetches Workday
-      # itself as before.
+      # itself as before. Since 2026-12-02 the file also holds Workable (rate-limits cloud IPs since 2026-11-30, owner OK
+      # 2026-12-02); the 500-board minimum applies per platform, so a too-small part is fetched here as usual.
       - name: Fetch Workday boards read on the owner's Mac (branch workday-data)
         continue-on-error: true
         run: |

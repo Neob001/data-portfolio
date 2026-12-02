@@ -335,8 +335,16 @@ export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now 
   if (!end) return { ok: false, reason: 'incomplete (no _end line)', items: [] };
   const ageH = (now - Date.parse(end.built_at)) / 3600000;
   if (!(ageH <= maxAgeH)) return { ok: false, reason: `stale: built ${end.built_at} (${ageH.toFixed(1)} h > ${maxAgeH} h)`, end, items: [] };
-  if (items.length < minBoards) return { ok: false, reason: `too few boards: ${items.length} < ${minBoards}`, end, items: [] };
-  return { ok: true, reason: null, end, items };
+  // minBoards applies per ATS (the file may hold several, e.g. Workday + Workable read on the Mac): an ATS with fewer
+  // boards is left out (the build fetches it itself, as usual) and the others are still used.
+  const perAts = {};
+  for (const it of items) perAts[it.board.ats] = (perAts[it.board.ats] || 0) + 1;
+  const dropped = Object.fromEntries(Object.entries(perAts).filter(([, n]) => n < minBoards));
+  if (!items.length || Object.keys(dropped).length === Object.keys(perAts).length) {
+    return { ok: false, reason: `too few boards: ${items.length} < ${minBoards}`, end, items: [], dropped };
+  }
+  const kept = Object.keys(dropped).length ? items.filter((it) => !(it.board.ats in dropped)) : items;
+  return { ok: true, reason: null, end, items: kept, dropped };
 }
 
 async function main() {
@@ -373,6 +381,7 @@ async function main() {
     if (fromFile.ok) {
       boards = boards.filter((b) => !fromFile.ats.includes(b.ats));
       console.error(`boards from ${args['boards-from']}: ${fromFile.items.length} boards (${fromFile.ats.join(', ')}, built ${fromFile.end.built_at}) - not fetched tonight`);
+      for (const [a, n] of Object.entries(fromFile.dropped || {})) console.error(`boards from ${args['boards-from']}: ${a} left out (${n} boards < ${Number(args['boards-from-min-boards']) || 0}) - fetched as usual`);
     } else {
       console.error(`boards from ${args['boards-from']} NOT used (${fromFile.reason}) - fetching as usual`);
     }
@@ -718,7 +727,7 @@ async function main() {
     queue_minutes: stats.queue_minutes || {}, // when each platform's queue finished (minutes after start): finds the slow one
     by_ats: stats.by_ats,
     hosted: hostedReport,
-    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null,
+    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null, dropped_ats: fromFile.dropped || {},
       ats: fromFile.ats, boards: fromFile.end?.boards ?? null, jobs: fromFile.end?.jobs ?? null } : null,
     jobs_before_dedupe: manifest.jobs_before_dedupe,
     jobs: manifest.jobs,
