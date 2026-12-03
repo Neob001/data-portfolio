@@ -95,13 +95,13 @@ One flat record per job opening:
 | `remote` | `any` \| `remote_only` \| `onsite_only` | `onsite_only` excludes jobs marked remote |
 | `postedWithinDays` | integer | First published within the last N days |
 | `companies` | string[] | Company names (`Datadog`) or board tokens (`datadog`, `greenhouse:datadog`) |
-| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `pinpoint` |
+| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `pinpoint`, `himalayas`. Empty = all. List the ten employer platforms to leave out the Himalayas job board |
 | `departments` | string[] | Substring match on department or team |
 | `employmentTypes` | string[] | `full_time`, `part_time`, `contract`, `temporary`, `internship`, `other` |
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |
 | `maxResults` | integer | Default 100. With keywords, the most relevant jobs come first; without keywords, the newest |
 | `maxPerCompany` | integer | Optional cap on jobs from any one company (prefill 3), so a single employer posting many near-identical roles can't fill your results |
-| `includeDescription` | boolean | Default `true`. Fetches the full plain-text description (max 20,000 chars) live from the ATS for every delivered job. A 300-char snippet is always included. Set `false` for the fastest runs |
+| `includeDescription` | boolean | Default `true`. Fetches the full plain-text description (max 20,000 chars) live from the ATS for every delivered job (Himalayas rows: from the nightly index). A 300-char snippet is always included. Set `false` for the fastest runs |
 | `sinceLastRun` | boolean | Incremental feed: returns only jobs not delivered by an earlier run with the same filters |
 | `companyUrls` | string[] | **Live mode**: board URLs (`https://job-boards.greenhouse.io/gitlab`, `https://jobs.lever.co/acme`, `https://jobs.ashbyhq.com/acme`, `https://apply.workable.com/acme`, `https://acme.recruitee.com`, `https://acme.wd5.myworkdayjobs.com/External`, `https://acme.jobs.personio.de`, `https://acme.teamtailor.com`, `https://acme.applytojob.com/apply`, `https://acme.pinpointhq.com`; a Teamtailor custom domain as `teamtailor:careers.acme.com`) or `ats:token` strings. These boards are fetched live, so you can use companies that are not in the index yet |
 
@@ -165,13 +165,15 @@ Workday sites contribute their newest 500 jobs each to the index; read a Workday
 
 **JazzHR and Pinpoint** (added 2026-11-16): about 7,450 JazzHR companies (108,000 live jobs in JazzHR's public job sitemaps) and Pinpoint career sites join the directory as they are validated and the search index with its nightly build. JazzHR career pages list title and location; the posting date, description and published pay come from each job's page. Until a platform's first build, a search limited to it reads a few built-in boards live; any JazzHR or Pinpoint board also works in live mode (`companyUrls`).
 
+**Himalayas** (added 2026-12): remote jobs listed on the [Himalayas](https://himalayas.app) job board, for companies and roles the employer boards above do not cover. A Himalayas job is left out when an employer board in the feed already has the same company and job title, so it never doubles a job you get from the employer. These rows have `ats: "himalayas"`, `workplace_type: "remote"`, and `locations` holds the countries the employer accepts applicants from (`Worldwide` when it names none). `job_url` is the job's page on Himalayas and `apply_url` is Himalayas' own apply link; the full description is included like for any other row. Read once a night; if that read is cut short, the newest Himalayas jobs are kept. To get employer-board jobs only, list the ten platforms in `ats`.
+
 About 15% of indexed jobs carry a structured salary range.
 
 Coverage grows as the directory is refreshed. Every board in the index had at least one open job when it was last checked. If a company you need is missing, pass its board URL in `companyUrls`.
 
 ## Sources and terms
 
-Only official, public, unauthenticated job-board APIs and feeds that the ATS vendors publish for displaying and syndicating open jobs, plus public career pages where a platform has no feed (JazzHR: the job list and each job page's schema.org JobPosting data, the structured data published for search engines). No other career-site HTML is scraped, no logins, no LinkedIn or Indeed.
+Only official, public, unauthenticated job-board APIs and feeds that the ATS vendors publish for displaying and syndicating open jobs, plus public career pages where a platform has no feed (JazzHR: the job list and each job page's schema.org JobPosting data, the structured data published for search engines). No other career-site HTML is scraped, no logins, no LinkedIn or Indeed. One source is a job board rather than an employer's own board: Himalayas (last row), always marked `ats: "himalayas"`.
 
 | ATS | API | Reuse terms |
 |---|---|---|
@@ -185,6 +187,7 @@ Only official, public, unauthenticated job-board APIs and feeds that the ATS ven
 | Teamtailor | Career-site RSS feed (`<company>.teamtailor.com/jobs.rss`) | The jobs feed each career site links for its visitors (`rel="alternate"`), no Teamtailor API or login. robots.txt checked per host first (career sites disallow only `/app/`, `/messages/` and similar) |
 | JazzHR | Career page (`<company>.applytojob.com/apply`) and the schema.org JobPosting data on each job page | The public career page each company publishes, and the structured data its job pages publish for search engines; companies come from JazzHR's public job sitemaps. robots.txt checked per host first (it disallows only `/cb`). [Employ's terms](https://www.employinc.com/jazzhr-terms-of-service/) are a customer agreement with no clause on reading published jobs |
 | Pinpoint | Postings feed (`<company>.pinpointhq.com/postings.json`) | The JSON each career site serves for its visitors, no login. robots.txt checked per company: a company that disallows it is never read, and single postings a company disallows are skipped |
+| Himalayas | [Public jobs API](https://himalayas.app/docs/remote-jobs-api) (`himalayas.app/jobs/api`) | A remote job board's public JSON API: no key, no login, robots.txt allows it; read once a night at one request per second. As Himalayas asks of API users, every row links to the job's Himalayas page and uses its apply link. Its API terms restrict passing its listings on to other job boards and aggregators: if you republish jobs, leave this source out with the `ats` filter |
 
 SmartRecruiters is deliberately **not** included, because its API host's robots.txt disallows automated access. BambooHR is **not** included either: its Terms of Service forbid using any robot or spider to monitor or copy content from the service, which hosts its customers' careers pages.
 
