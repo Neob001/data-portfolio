@@ -1,0 +1,31 @@
+# TEMPORARY (branch claude/himalayas-source only; delete before merging): can a GitHub runner read the Himalayas jobs
+# API the way the nightly build will? 300 pages (6,000 jobs) at 1 request/s through build_index.mjs --himalayas.
+# Step 1 fails when the read does not get through; step 2 fails when it got through but met a 429 or a failed request.
+name: himalayas probe (temporary)
+
+on:
+  push:
+    branches: ['claude/himalayas-source']
+    paths: ['.github/workflows/himalayas-probe.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read 300 pages
+        working-directory: scripts/jobs_index
+        run: |
+          node build_index.mjs --ats none --himalayas --himalayas-max-pages 300 --no-tech --out /tmp/him > /tmp/report.json
+          node -e "const r=require('/tmp/report.json').himalayas; console.log(JSON.stringify(r)); process.exit(r.stop_reason==='max_pages' && r.jobs>=5000 ? 0 : 1)"
+      - name: No rate limit, no failed request
+        run: node -e "const r=require('/tmp/report.json').himalayas; process.exit(r.rate_limited===0 && r.errors===0 ? 0 : 1)"
+      - name: Under 8 minutes (300 requests at 1 per second + latency)
+        run: node -e "const r=require('/tmp/report.json').himalayas; console.log(r.seconds); process.exit(r.seconds<480 ? 0 : 1)"
