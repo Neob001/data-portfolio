@@ -140,6 +140,8 @@ is their `applicationLink`, `job_url` is the Himalayas job page, `ats` is `himal
 - **Measured 2026-12-04** (owner's Mac, 60 pages): 1.2 s per page, no 429, every response served from their CDN cache;
   1,196 jobs = 0.28 MB of slim shards + 1.1 MB of descriptions (so ~26 MB + ~115 MB for the whole list); a 1,000-row
   delivery with descriptions from a local copy: 0.25 s.
+- **GitHub runner check 2026-12-03** (temporary workflow on this branch, run 47138136465): 300 pages / 6,000 jobs at
+  1 request/s read to the end with no 429 and no failed request, in under 8 minutes.
 - Sample without the employer boards: `node build_index.mjs --ats none --himalayas --himalayas-max-pages 50 --out /tmp/him`.
 
 ## Index format (v2: slim search index)
