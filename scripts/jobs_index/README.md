@@ -88,7 +88,7 @@ A Workday "board" is one public career site, `https://<tenant>.<wdN>.myworkdayjo
 From 2026-11-16 Workday answers `robots.txt` with HTTP 429 to cloud IPs (GitHub runners, Apify) while the same request from the owner's Mac gets 200; the cloud build fell from ~4,000 sites / ~350k jobs to 10-161 sites, and longer 429 backoff did not help (11-19: 905 x 429, 122 pauses). So:
 
 - `workday_local.sh` (run nightly by the local scheduled task `workday-local`, see `routines/workday_local.md`) runs **the same** `build_index.mjs --ats workday` from a detached worktree of `origin/main` (robots.txt rule R1 per host, same pacing, 429 backoff, newest 500 jobs per site; queue budget 150 min since nothing else runs in parallel), with `--emit-boards`: every board added is written as one gzipped JSON line `{board, name, jobs}` plus a final `{"_end": true, built_at, boards, jobs, by_ats}` line. It force-pushes that file (`workday_boards.jsonl.gz`, ~20 MB for all of Workday: no descriptions in Workday lists) as the only commit of the data-only branch **`workday-data`**, from a separate bare repo (`~/Library/Caches/factpipe-workday/data.git`), so the repo's own checkout and history are untouched.
-- The nightly workflow fetches that branch and passes `--boards-from workday_boards.jsonl.gz`: if the file is complete, <= 72 h old (`--boards-from-max-age-h 72`; 36 h until 2026-11-30) and has >= 500 boards (`--boards-from-min-boards`), its boards go through `IndexWriter.addBoard` exactly as fetched ones (dedupe, shards, directory, companies_tech), Workday is **not** requested from the cloud, and `build_report.json` shows `boards_from` (used / reason / built_at) and `by_ats.workday.source = "boards-from"`. Otherwise the build fetches Workday itself, as before.
+- The nightly workflow fetches that branch and passes `--boards-from workday_boards.jsonl.gz`: if the file is complete, <= 168 h old (`--boards-from-max-age-h 168` since 2026-12-03; 72 h before, 36 h until 2026-11-30; age and minimum are checked per platform, the file also holds Workable since 2026-12-03) and has >= 500 boards (`--boards-from-min-boards`), its boards go through `IndexWriter.addBoard` exactly as fetched ones (dedupe, shards, directory, companies_tech), Workday is **not** requested from the cloud, and `build_report.json` shows `boards_from` (used / reason / built_at) and `by_ats.workday.source = "boards-from"`. Otherwise the build fetches Workday itself, as before.
 - If the Mac misses runs for 3 days the file goes stale and the index loses Workday until the next local run (the build step limit is 200 min, so a cloud Workday fallback can no longer time out the whole build, as on 2026-11-28/29).
 
 ## Personio and Teamtailor (added 2026-10-14, owner approval J5)
@@ -204,7 +204,7 @@ For `actors/companies-by-technology` and the Jobs Feed `mode: "companies-by-tech
 - **Pure scan of all 38 shards with no match:** 3.4 s, 43 MB read.
 
 Shrink guard (2026-11-21): a local run that reads < 60% of the boards of the last push (kept in
-`~/Library/Caches/factpipe-workday/last_pushed`) is not pushed while that push is < 72 h old, so a Workday maintenance
+`~/Library/Caches/factpipe-workday/last_pushed`) is not pushed while that push is < 168 h old, so a Workday maintenance
 window or outage never replaces a good file (`WORKDAY_FORCE_PUSH=1` overrides). The scheduled task skips Saturdays
 (Workday weekly maintenance, Friday ~23:00-03:00 Pacific = Saturday 07:00-11:00 UTC).
 

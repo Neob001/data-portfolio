@@ -8,6 +8,6 @@ When asked to check it (health or weekly report), zero-token:
 1. `tail -5 ~/Library/Caches/factpipe-workday/history.log` - one line per launchd run: `<UTC> WORKDAY_LOCAL OK|FAIL|SKIP ...`.
 2. `launchctl print gui/$UID/com.factpipe.workday-local | grep -E "state|last exit"` - the job is loaded.
 3. Report in one sentence: last OK (boards, jobs, age). Flag it if the last OK is > 48 h old (the build ignores files
-   > 72 h old), if boards < 2,000, or if rate-limited > 500 (Workday may be throttling the Mac too).
+   > 168 h old), if boards < 2,000, or if rate-limited > 500 (Workday may be throttling the Mac too).
    `FAIL ... previous file kept` (shrink guard) after Workday maintenance is expected now and then.
 Rules: never print or copy tokens/keys; never send the owner's e-mail anywhere; code fixes go to a claude/* branch.
