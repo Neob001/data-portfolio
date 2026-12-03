@@ -1,5 +1,5 @@
 // Pure input normalization and job filtering.
-import { ATS_LIST, EMPLOYMENT_TYPES, parseBoardRef, boardKey } from './transform.js';
+import { ATS_LIST, AGGREGATOR_SOURCES, EMPLOYMENT_TYPES, parseBoardRef, boardKey } from './transform.js';
 import { normKey, companyKey } from './text.js';
 import { isCountryCode } from './geo.js';
 import { compileRanker, KEYWORD_SCOPES } from './rank.js';
@@ -18,7 +18,8 @@ export function normalizeInput(input = {}) {
   const keywordMatch = input.keywordMatch ?? 'any';
   if (!['any', 'all'].includes(keywordMatch)) throw new Error(`"keywordMatch" must be any or all (got ${keywordMatch})`);
   const ats = strList(input.ats).map((a) => a.toLowerCase());
-  for (const a of ats) if (!ATS_LIST.includes(a)) throw new Error(`Unknown ATS "${a}". Supported: ${ATS_LIST.join(', ')}`);
+  // Aggregator sources are valid names; only an Actor that opted in (runFeed deps.aggregators) has rows for them.
+  for (const a of ats) if (!ATS_LIST.includes(a) && !AGGREGATOR_SOURCES.includes(a)) throw new Error(`Unknown ATS "${a}". Supported: ${ATS_LIST.join(', ')}`);
   const employmentTypes = strList(input.employmentTypes).map((e) => e.toLowerCase().replace(/[\s-]+/g, '_'));
   for (const e of employmentTypes) if (!EMPLOYMENT_TYPES.includes(e)) throw new Error(`Unknown employment type "${e}". Use: ${EMPLOYMENT_TYPES.join(', ')}`);
   const seniority = [...new Set(strList(input.seniority).map((e) => e.toLowerCase()))];

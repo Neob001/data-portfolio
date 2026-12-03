@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { OUTPUT_FIELDS, normalizeBulkInput, EVENT } from '../src/bulk.js';
-import { ATS_LIST } from '../src/core/transform.js';
+import { ATS_LIST, AGGREGATOR_SOURCES } from '../src/core/transform.js';
 import { SENIORITY_LEVELS } from '../src/core/enrich.js';
 
 const SLUG = 'jobs-bulk-feed';
@@ -26,7 +26,8 @@ test('dataset schema: the same fields (and types/enums) as ats-jobs-feed; nullab
   const feed = JSON.parse(readFileSync(new URL('../../ats-jobs-feed/.actor/actor.json', import.meta.url), 'utf8')).storages.dataset.fields.properties;
   for (const f of OUTPUT_FIELDS) {
     assert.deepEqual(props[f].type, feed[f].type, f);
-    assert.deepEqual(props[f].enum, feed[f].enum, f);
+    // Jobs Feed also searches the aggregator sources (Himalayas); this Actor delivers employer-board jobs only.
+    assert.deepEqual(props[f].enum, f === 'ats' ? feed[f].enum.filter((v) => !AGGREGATOR_SOURCES.includes(v)) : feed[f].enum, f);
   }
   for (const [k, p] of Object.entries(props)) if (p.enum && [].concat(p.type).includes('null')) assert.ok(p.enum.includes(null), k);
   for (const f of actor.storages.dataset.views.jobs.transformation.fields) assert.ok(OUTPUT_FIELDS.includes(f), f);

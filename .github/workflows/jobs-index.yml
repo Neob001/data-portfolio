@@ -101,9 +101,14 @@ jobs:
       # --fetch-budget-min 150: every queue (also the unbudgeted Greenhouse/Lever/Ashby/Workable/Recruitee) stops starting
       # boards at 150 min, so with ~25 min dedupe/shard the step ends inside 200 even when one platform slows down (11-30:
       # timed out at 200 with a fresh Mac file). build_report.queue_minutes shows which queue was slow.
+      # --himalayas (owner APPROVE 2026-12-03, source himalayas-api): one more parallel reader, the Himalayas remote job
+      # board's public JSON API (20 jobs per request, ~6,100 requests for the whole list at 1 request/s = ~100 min;
+      # robots.txt read first; budget 120 min). Its jobs go to a separate part of the index (manifest.agg.himalayas +
+      # description files) that only the Jobs Feed Actor reads; every other Actor sees the index exactly as before. A
+      # read that fails or is cut short keeps what was read (newest first) and never fails the build.
       - name: Build slim index
         timeout-minutes: 200
-        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --fetch-budget-min 150
+        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --fetch-budget-min 150 --himalayas --himalayas-budget-min 120
 
       - name: Save validation state
         if: always()

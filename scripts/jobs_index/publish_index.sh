@@ -25,6 +25,7 @@ _flat_manifest() {
   python3 - "$JOBS_INDEX_DIR/manifest.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
+m.pop("agg", None)  # aggregator sources are published by publish_release.py only (GitHub release)
 for i, s in enumerate(m["shards"]):
     ext = s["file"].rsplit(".", 1)[-1]
     s["file"] = f"shard-{i}.jsonl.{ext}"

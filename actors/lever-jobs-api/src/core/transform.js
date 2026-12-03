@@ -8,6 +8,10 @@ export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee'
 // Platforms whose boards are career sites rather than documented JSON APIs: robots.txt of the board's host is
 // read (Accept: text/plain) and must allow the paths we read BEFORE any other request to that host.
 export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint'];
+// Job boards read through their own public API (not an employer's ATS board). Their jobs live in a separate part of
+// the index (manifest.agg, see index_format.js) that only Actors opting in read; ATS_LIST stays employer boards only.
+export const AGGREGATOR_SOURCES = ['himalayas'];
+export const HIMALAYAS_API = 'https://himalayas.app/jobs/api';
 export const WORKPLACE_TYPES = ['remote', 'hybrid', 'onsite', 'unknown'];
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'temporary', 'internship', 'other'];
 export const SALARY_PERIODS = ['year', 'month', 'week', 'day', 'hour'];
@@ -253,6 +257,7 @@ export function jobPathsFor(board, job) {
 }
 
 export function apiUrlFor({ ats, token, region }) {
+  if (ats === 'himalayas') return HIMALAYAS_API;
   if (ats === 'jazzhr') return `https://${boardHost({ ats, token })}/apply`;
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/postings.json`;
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/xml`;
@@ -271,6 +276,7 @@ export function apiUrlFor({ ats, token, region }) {
 }
 
 export function boardUrlFor({ ats, token, region }) {
+  if (ats === 'himalayas') return `https://himalayas.app/companies/${encodeURIComponent(token)}/jobs`;
   if (ats === 'jazzhr') return `https://${boardHost({ ats, token })}/apply`;
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/`;
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/`;
@@ -781,6 +787,50 @@ function pinpoint(board, p, companyName) {
   });
 }
 
+// ------------------------------------------------------------------ Himalayas (remote job board, public JSON API)
+const HIMALAYAS_JOB_URL = /^https:\/\/himalayas\.app\/companies\/([a-z0-9][a-z0-9-]*)\/jobs\/([a-z0-9][a-z0-9-]*)\/?$/i;
+const HIMALAYAS_SENIORITY = { 'entry-level': 'entry', entry: 'entry', junior: 'entry', 'mid-level': 'mid', mid: 'mid', lead: 'lead',
+  senior: 'senior', manager: 'manager', director: 'director', executive: 'executive' };
+const epochIso = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? new Date(Number(v) * 1000).toISOString() : null);
+
+/**
+ * One job of GET himalayas.app/jobs/api -> output record (ats "himalayas", company_board = the company's Himalayas
+ * slug), or null: no title / link / company, a link that is not a Himalayas job page, or expired (expiryDate <= now).
+ * Their API terms: every apply action uses `applicationLink` (apply_url) and the listing credits Himalayas (job_url is
+ * the Himalayas job page, ats names the source). Every job there is remote; `locations` are the countries the
+ * employer restricts it to (none = worldwide). Exported for the index builder and tests.
+ */
+export function himalayasJob(j, { now = Date.now() } = {}) {
+  if (!j || !j.title || !j.guid) return null;
+  const m = String(j.guid).match(HIMALAYAS_JOB_URL);
+  if (!m) return null;
+  const slug = String(j.companySlug || m[1]).toLowerCase();
+  if (Number(j.expiryDate) > 0 && Number(j.expiryDate) * 1000 <= now) return null;
+  const restrictions = (Array.isArray(j.locationRestrictions) ? j.locationRestrictions : []).map(clean).filter(Boolean);
+  const level = (Array.isArray(j.seniority) ? j.seniority : []).map((x) => HIMALAYAS_SENIORITY[String(x).toLowerCase().replace(/\s+/g, '-')]).find(Boolean);
+  const job = finish({ ats: 'himalayas', token: slug }, {
+    id: m[2].toLowerCase(),
+    title: j.title,
+    company_name: j.companyName,
+    department: (Array.isArray(j.parentCategories) ? j.parentCategories : []).map(clean).filter(Boolean)[0] || null,
+    team: null,
+    employment_type: j.employmentType,
+    workplace_type: 'remote',
+    locations: restrictions.length ? restrictions : ['Worldwide'],
+    salary_min: j.minSalary,
+    salary_max: j.maxSalary,
+    salary_currency: j.currency,
+    salary_period: j.salaryPeriod || (j.minSalary || j.maxSalary ? 'year' : null),
+    posted_at: epochIso(j.pubDate),
+    updated_at: null,
+    job_url: `https://himalayas.app/companies/${m[1]}/jobs/${m[2]}`,
+    apply_url: /^https:\/\//i.test(String(j.applicationLink || '')) ? j.applicationLink : null,
+    description_text: j.description ? cleanDescription(String(j.description)) : clean(j.excerpt),
+    ...(level ? { seniority_hint: level } : {}),
+  });
+  return job.title && job.company_name ? job : null;
+}
+
 // ------------------------------------------------------------------ schema.org JobPosting (job pages)
 const asArray = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
 
@@ -1025,6 +1075,17 @@ export function dedupeKey(job) {
   const tt = job.ats === 'teamtailor' ? String(job.job_url || '').match(TT_JOB_ID) : null;
   if (tt) return `teamtailor#${tt[1]}`;
   return [companyKey(job.company_name || job.company_board), normKey(job.title), job.locations.map(normKey).sort().join('|')].join('#');
+}
+
+/**
+ * Company + title key: a job from an aggregator source (AGGREGATOR_SOURCES) is left out of the index when an employer
+ * board in the index has the same company and title, whatever the location text (a job board words locations its own
+ * way: "United States" where the employer's board says "Remote - US"). Workplace words in the title do not count
+ * either ("Sr. Analyst (REMOTE)" on the employer's board is "Sr. Analyst" on the job board).
+ */
+export function companyTitleKey(job) {
+  const title = normKey(String(job.title ?? '').replace(/\b(?:remote|hybrid|on-?site|wfh|work from home)\b/gi, ' '));
+  return `${companyKey(job.company_name || job.company_board)}#${title || normKey(job.title)}`;
 }
 
 /** Minimal view of a job used to pick the kept copy among duplicates (also used by the index writer). */
