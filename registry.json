@@ -1745,7 +1745,7 @@
       "apify_actor_id": "e3XsNm8G4rlq2lOl6",
       "source": "factpipe tenders index (GitHub release tenders-index; TED API, SAM.gov public extract, UK Find a Tender + Contracts Finder OCDS APIs, OCP Data Registry open-licence publications) - index only, no live scraping",
       "variant": "index search + incremental (sinceLastRun)",
-      "status": "staging",
+      "status": "live",
       "approval": "APPROVED S-3 2026-11-17 (owner, in chat): global tenders index replacing eu-ted-tenders-monitor + sam-gov-contracts; per-source APPROVE lines pending (state/source_screen_tenders_2026-11-17.md); price/listing to be presented before publish",
       "origin": "scan",
       "incumbent_actor_id": "lofomachines/public-tenders-scraper",
@@ -1764,7 +1764,7 @@
         }
       },
       "pricing_rationale": "PROPOSED (not approved): $3.50/1k = 12.5% below the only multi-country incumbent with users (lofomachines/public-tenders-scraper $4/1k, 12 users/30d); single-country leaders: SAM.gov fortuitous_pirate $3/1k (36 users), scrapesage $2.50/1k (23), TED memo23 $1/1k (20); off-Apify OpenOpps GBP 120-259/month.",
-      "launched_at": null,
+      "launched_at": "2026-12-03T11:23:02Z",
       "last_fix_date": null,
       "kpis": {
         "as_of": null,

@@ -1,5 +1,7 @@
 # SAM.gov Contract Opportunities Scraper — Federal Bids API
 
+> **New:** [Government Tenders API](https://apify.com/factpipe/government-tenders-api) has these SAM.gov opportunities plus EU TED, UK and 16 national open-data platforms in one feed, $3.50 per 1,000 notices.
+
 <!-- factpipe:hero:start -->
 
 **US federal contract opportunities from the official SAM.gov data extract: solicitations, sources sought, awards. Filter by keyword, NAICS, set-aside, agency, state; daily new-bid alerts. No key. $2 per 1,000.**

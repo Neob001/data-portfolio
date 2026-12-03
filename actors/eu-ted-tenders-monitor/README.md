@@ -1,5 +1,7 @@
 # EU Tenders Scraper — TED Public Procurement Notices API
 
+> **New:** [Government Tenders API](https://apify.com/factpipe/government-tenders-api) has these TED notices plus UK, US SAM.gov and 16 national open-data platforms in one feed, $3.50 per 1,000 notices.
+
 <!-- factpipe:hero:start -->
 
 **Search and monitor EU public tenders and procurement notices from TED by CPV code, country and keyword. Official TED API, no key, flat JSON with deadlines, new-tender alerts. $3 per 1,000.**
