@@ -132,3 +132,6 @@ Replies are NEVER posted without a tick. Standing decision 2026-09-12.
 
 ## 2026-12-02
 (no drafts today. demand_monitor: 2 new raw hits, 0 passed the filters: Dans-Plugins/Currencies#326 "Post 3.12.0 to SpigotMC" is a release chore, and databricks/terraform-provider-databricks#6336 is a feature request for that provider's lineage resources, not a public-data request; both matched on keywords only. Both marked filtered. No have matches, no DC proposals. Apify forum still returns non-JSON. No owner ticks pending.)
+
+## 2026-12-03
+(no drafts today. demand_monitor: 0 new hits, 0 open signals. Apify forum search still returns non-JSON. No owner ticks pending.)
