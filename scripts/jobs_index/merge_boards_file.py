@@ -48,7 +48,7 @@ def part_ts(end, ats):
     return (end.get('built_at_by_ats') or {}).get(ats) or end['built_at']
 
 
-def merge(new, old, min_boards, last_workday=0, shrink_pct=60, max_old_age_h=72, now=None):
+def merge(new, old, min_boards, last_workday=0, shrink_pct=60, max_old_age_h=168, now=None):
     now = time.time() if now is None else now
     new_by, new_end = new
     old_by, old_end = old
@@ -96,7 +96,7 @@ def main(argv=None):
     p.add_argument('--min-boards', type=int, default=500)
     p.add_argument('--last-workday', type=int, default=0)
     p.add_argument('--shrink-pct', type=int, default=60)
-    p.add_argument('--max-old-age-h', type=float, default=72)
+    p.add_argument('--max-old-age-h', type=float, default=168)
     a = p.parse_args(argv)
     new = read(a.new)
     if new[1] is None:

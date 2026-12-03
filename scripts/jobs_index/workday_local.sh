@@ -5,7 +5,7 @@
 # request from the owner's Mac gets 200, so the cloud build lost ~4,000 Workday sites (~350k jobs). This script runs the
 # SAME build_index.mjs code (robots.txt rule R1 per host, same pacing and 429 backoff, newest 500 jobs per site) with
 # --ats workday --emit-boards, and force-pushes the file to the data-only branch `workday-data`. The nightly workflow
-# reads that branch and adds those boards with --boards-from (file must be complete, <= 72 h old, >= 500 boards per
+# reads that branch and adds those boards with --boards-from (file must be complete, <= 168 h old, >= 500 boards per
 # platform; otherwise it fetches that platform itself, as before).
 # Since 2026-12-02 the same run also reads Workable (owner OK 2026-12-02): from 2026-11-30 Workable rate-limits the cloud
 # build (~400 of ~1,800 boards per night) while the Mac reads it without a 429. Same code, 1 board at a time, 3 s apart.
@@ -79,18 +79,19 @@ MINS=$(( (SECONDS - T0) / 60 ))
 # 3. Per platform: use the fresh part when it is complete and large enough (Workday also must not shrink below
 # SHRINK_PCT of the last pushed Workday count: Workday's weekly maintenance, Friday ~23:00-03:00 Pacific, answers
 # ERR_TENANT_OUTAGE / an HTML page for robots.txt, which rule R1 skips); otherwise keep that platform's part of the
-# last pushed file while it is <= 72 h old (the build checks the age per platform). Nothing fresh -> nothing pushed.
+# last pushed file while it is <= MAX_AGE_H old (7 days, owner OK 2026-12-03; the build checks the age per platform). Nothing fresh -> nothing pushed.
 LAST="$WORK/last_pushed"   # "<Workday boards> <epoch seconds>" of the last push with a fresh Workday part
 SHRINK_PCT=${WORKDAY_SHRINK_PCT:-60}
 MIN_REQ=$MIN_BOARDS; [[ -n "${WORKDAY_LIMIT:-}" ]] && MIN_REQ=1
+MAX_AGE_H=${BOARDS_MAX_AGE_H:-168}
 LAST_WD=0
 if [[ -z "${WORKDAY_LIMIT:-}" && -z "${WORKDAY_FORCE_PUSH:-}" && -r "$LAST" ]]; then
   read LAST_BOARDS LAST_TS < "$LAST"
-  (( $(date +%s) - ${LAST_TS:-0} < 72 * 3600 )) && LAST_WD=${LAST_BOARDS:-0}
+  (( $(date +%s) - ${LAST_TS:-0} < MAX_AGE_H * 3600 )) && LAST_WD=${LAST_BOARDS:-0}
 fi
 OLD_ARG=(); [[ -r "$OUT" && -z "${WORKDAY_LIMIT:-}" ]] && OLD_ARG=(--old "$OUT")
 MERGE=$(python3 "$WORK/src/scripts/jobs_index/merge_boards_file.py" --new "$OUT.tmp" "${OLD_ARG[@]}" --out "$OUT.merged" \
-  --min-boards "$MIN_REQ" --last-workday "$LAST_WD" --shrink-pct "$SHRINK_PCT"); RC=$?
+  --min-boards "$MIN_REQ" --max-old-age-h "$MAX_AGE_H" --last-workday "$LAST_WD" --shrink-pct "$SHRINK_PCT"); RC=$?
 rm -f "$OUT.tmp"
 (( RC == 2 )) && fail "emitted file incomplete ($MERGE)"
 (( RC == 0 )) || fail "no platform read enough boards; previous file kept, not pushed ($MERGE)"
