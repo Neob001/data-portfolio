@@ -195,3 +195,16 @@ test('search: a missing description block still delivers the row (description un
     assert.equal(r.summary.description_blocks_failed, 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('Jobs Feed opts in: main.js passes the source; input schema, dataset schema and README name it', async () => {
+  const read = (p) => readFile(new URL(`../${p}`, import.meta.url), 'utf8');
+  assert.match(await read('src/main.js'), /aggregators: \['himalayas'\]/);
+  const input = JSON.parse(await read('INPUT_SCHEMA.json')).properties.ats.items;
+  assert.deepEqual(input.enum, [...ATS_LIST, ...AGGREGATOR_SOURCES]);
+  assert.equal(input.enumTitles.length, input.enum.length);
+  const dataset = JSON.parse(await read('.actor/actor.json')).storages.dataset.fields.properties.ats;
+  assert.deepEqual(dataset.enum, [...ATS_LIST, ...AGGREGATOR_SOURCES]);
+  const readme = await read('README.md');
+  assert.match(readme, /\*\*Himalayas\*\* \(added 2026-12\)/);
+  assert.match(readme, /\| Himalayas \| \[Public jobs API\]/);
+});
