@@ -40,3 +40,40 @@ test('incomplete, stale, too small, corrupt or missing files are refused (the bu
   writeFileSync(trunc, gzipSync(`${line(1)}\n${end('2026-11-21T09:00:00Z', 1)}\n`).subarray(0, 30));
   assert.match((await readBoardsFile(trunc, { now: NOW })).reason, /unreadable/);
 });
+
+test('the minimum applies per ATS: a too-small ATS is left out (fetched as usual), the others are used', async () => {
+  const wl = (i) => JSON.stringify({ board: { ats: 'workable', token: `w${i}` }, name: `W ${i}`, jobs: [job(100 + i)] });
+  const p = write('mixed.gz', [line(1), line(2), line(3), wl(1), end('2026-11-21T09:00:00Z', 4)]);
+  const r = await readBoardsFile(p, { maxAgeH: 36, minBoards: 2, now: NOW });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.items.map((it) => it.board.ats), ['workday', 'workday', 'workday']);
+  assert.deepEqual(r.dropped, { workable: 1 });
+  const both = write('both.gz', [line(1), line(2), wl(1), wl(2), end('2026-11-21T09:00:00Z', 4)]);
+  const r2 = await readBoardsFile(both, { maxAgeH: 36, minBoards: 2, now: NOW });
+  assert.equal(r2.items.length, 4);
+  assert.deepEqual(r2.dropped, {});
+});
+
+test('age applies per ATS via built_at_by_ats: a stale part is left out, a fresh part is used', async () => {
+  const wl = (i) => JSON.stringify({ board: { ats: 'workable', token: `w${i}` }, name: `W ${i}`, jobs: [job(100 + i)] });
+  const endBy = (by) => JSON.stringify({ _end: true, built_at: '2026-11-19T09:00:00Z', built_at_by_ats: by, boards: 4, jobs: 4 });
+  const p = write('perage.gz', [line(1), line(2), wl(1), wl(2), endBy({ workday: '2026-11-19T09:00:00Z', workable: '2026-11-21T09:00:00Z' })]);
+  const r = await readBoardsFile(p, { maxAgeH: 36, minBoards: 2, now: NOW });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.items.map((it) => it.board.ats), ['workable', 'workable']);
+  assert.deepEqual(Object.keys(r.dropped), ['workday']);
+  const allOld = write('allold.gz', [line(1), line(2), endBy({ workday: '2026-11-19T09:00:00Z' })]);
+  const r2 = await readBoardsFile(allOld, { maxAgeH: 36, minBoards: 2, now: NOW });
+  assert.equal(r2.ok, false);
+  assert.match(r2.reason, /stale/);
+});
+
+test('the file is read line by line: lines after the _end line are ignored and blank lines are skipped', async () => {
+  // 2026-12-04: the Workday + Workable file (747 MB of text) could not be read as one string (Node's ~512 MB string
+  // limit), so the build fetched Workday itself and the index lost ~450,000 jobs. The reader no longer builds one string.
+  const p = write('blank.gz', [line(1), '', line(2), line(3), end('2026-11-21T09:00:00Z', 3), '{not json after the end']);
+  const r = await readBoardsFile(p, { maxAgeH: 36, minBoards: 3, now: NOW });
+  assert.equal(r.ok, true);
+  assert.equal(r.items.length, 3);
+  assert.equal(r.end.boards, 3);
+});

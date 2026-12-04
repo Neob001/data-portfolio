@@ -74,8 +74,9 @@ jobs:
       # Workday since 2026-11-16 answers robots.txt with HTTP 429 to cloud IPs (GitHub runners, Apify), 200 to the owner's
       # Mac. scripts/jobs_index/workday_local.sh reads every Workday site there (same code + robots.txt rule + pacing) and
       # force-pushes the result to the data-only branch workday-data. The build adds those boards (--boards-from) when the
-      # file is complete, <= 72 h old (owner OK 2026-11-30; was 36 h) and has >= 500 boards; otherwise it fetches Workday
-      # itself as before.
+      # file is complete, <= 168 h (7 days) old (owner OK 2026-12-03, Workday refuses the Mac since 12-02; was 72 h) and has >= 500 boards; otherwise it fetches Workday
+      # itself as before. Since 2026-12-02 the file also holds Workable (rate-limits cloud IPs since 2026-11-30, owner OK
+      # 2026-12-02); the 500-board minimum applies per platform, so a too-small part is fetched here as usual.
       - name: Fetch Workday boards read on the owner's Mac (branch workday-data)
         continue-on-error: true
         run: |
@@ -100,9 +101,14 @@ jobs:
       # --fetch-budget-min 150: every queue (also the unbudgeted Greenhouse/Lever/Ashby/Workable/Recruitee) stops starting
       # boards at 150 min, so with ~25 min dedupe/shard the step ends inside 200 even when one platform slows down (11-30:
       # timed out at 200 with a fresh Mac file). build_report.queue_minutes shows which queue was slow.
+      # --himalayas (owner APPROVE 2026-12-03, source himalayas-api): one more parallel reader, the Himalayas remote job
+      # board's public JSON API (20 jobs per request, ~6,100 requests for the whole list at 1 request/s = ~100 min;
+      # robots.txt read first; budget 120 min). Its jobs go to a separate part of the index (manifest.agg.himalayas +
+      # description files) that only the Jobs Feed Actor reads; every other Actor sees the index exactly as before. A
+      # read that fails or is cut short keeps what was read (newest first) and never fails the build.
       - name: Build slim index
         timeout-minutes: 200
-        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 72 --fetch-budget-min 150
+        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --fetch-budget-min 150 --himalayas --himalayas-budget-min 120
 
       - name: Save validation state
         if: always()

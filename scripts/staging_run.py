@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run an actor with a JSON input and print status, RUN_SUMMARY and the dataset (zero token).
 
-Usage: staging_run.py <slug> '<json input>' [--items N] [--timeout SECS]
+Usage: staging_run.py <slug> '<json input>' [--items N] [--timeout SECS] [--build beta]
+--build beta runs the build tagged "beta" (rebuild_actors.py --tag beta) instead of the live one.
 Exits 1 when the run did not succeed. Free plan only: runs are capped at SAMPLE_MAX rows
 (maxResults) - a full-index run once cost $4.39 of the $5 monthly credit in dataset writes.
 """
@@ -24,7 +25,11 @@ def main():
     if "maxResults" in schema and not (0 < (payload.get("maxResults") or 0) <= SAMPLE_MAX):
         print(f"maxResults capped at {SAMPLE_MAX} (sample runs only on the free plan)", file=sys.stderr)
         payload["maxResults"] = SAMPLE_MAX
-    run = post(f"/acts/{aid}/runs", payload)["data"]
+    build = sys.argv[sys.argv.index("--build") + 1] if "--build" in sys.argv else None
+    if build not in (None, "latest", "beta"):
+        print(f"--build must be latest or beta (got {build})", file=sys.stderr)
+        return 2
+    run = post(f"/acts/{aid}/runs{f'?build={build}' if build else ''}", payload)["data"]
     deadline = time.time() + timeout
     while run["status"] in ("READY", "RUNNING") and time.time() < deadline:
         time.sleep(5)

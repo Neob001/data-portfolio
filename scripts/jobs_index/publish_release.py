@@ -6,7 +6,8 @@ upload (~50 MB) manifest.json and the shards were missing and Actor runs failed 
 
   1. upload the new build under build-stamped names (<build>-shard-<n>.jsonl.br, <build>-directory.json.gz)
      next to the old assets;
-     (plus <build>-build_report.json and <build>-companies_tech.json.gz when the build wrote them);
+     (plus <build>-build_report.json and <build>-companies_tech.json.gz when the build wrote them, and the
+     aggregator sources' <build>-agg-<source>-shard-<n> / -desc-<n> files);
   2. upload the new manifest as <build>-manifest.json, delete manifest.json, rename the new one to
      manifest.json (the only gap is between those two API calls);
   3. delete assets that belong to neither the new build nor the previous one, so runs that read
@@ -19,6 +20,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -53,6 +55,18 @@ def stamped_manifest(manifest, bid):
         name = f"{bid}-companies_tech.json.gz"
         files.append((name, manifest["companies_tech"], "application/gzip"))
         m["companies_tech"] = name
+    # Aggregator sources (manifest.agg, e.g. himalayas): their shards and description blocks, same lifecycle.
+    for source, a in (m.get("agg") or {}).items():
+        for kind in ("shards", "desc"):
+            for i, item in enumerate(a.get(kind) or []):
+                rel = item["file"] if kind == "shards" else item
+                ext = rel.rsplit(".", 1)[-1]
+                name = f"{bid}-agg-{source}-{'shard' if kind == 'shards' else 'desc'}-{i}.jsonl.{ext}"
+                files.append((name, rel, "application/gzip" if ext == "gz" else "application/octet-stream"))
+                if kind == "shards":
+                    item["file"] = name
+                else:
+                    a[kind][i] = name
     return m, files
 
 
@@ -64,6 +78,8 @@ def files_of(manifest):
     for key in ("build_report", "companies_tech"):
         if manifest.get(key):
             names.add(manifest[key])
+    for a in (manifest.get("agg") or {}).values():
+        names |= {s["file"] for s in a.get("shards") or []} | set(a.get("desc") or [])
     return names
 
 
@@ -106,8 +122,20 @@ class GitHub:
             page += 1
 
     def upload(self, rel_id, name, payload, ctype):
+        # A rate-limited upload (403/429: GitHub's secondary limit on content-creating requests) was not stored:
+        # wait as asked (at most 2 min) and send it again, up to 3 times. Other errors are raised as before.
         url = f"https://uploads.github.com/repos/{self.repo}/releases/{rel_id}/assets?name={name}"
-        return self.call("POST", url, payload, ctype)
+        for attempt in range(4):
+            try:
+                return self.call("POST", url, payload, ctype)
+            except urllib.error.HTTPError as e:
+                if e.code not in (403, 429) or attempt == 3:
+                    raise
+                wait = min(120, int(e.headers.get("Retry-After") or 0) or 30 * (attempt + 1))
+                print(f"upload {name}: HTTP {e.code}, retry in {wait} s", flush=True)
+                self.sleep(wait)
+
+    sleep = staticmethod(time.sleep)
 
     def delete(self, asset_id):
         self.call("DELETE", f"{API}/repos/{self.repo}/releases/assets/{asset_id}")

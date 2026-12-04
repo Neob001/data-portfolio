@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Government Tenders API: Global Public Procurement &amp; Bids</title>
+<meta name="description" content="Search public tenders, RFPs and contract awards from 40+ countries: EU TED, SAM.gov, UK Find a Tender, Contracts Finder and more. One normalized JSON feed, daily.">
+<link rel="canonical" href="https://neob001.github.io/data-portfolio/government-tenders-api/">
+<link rel="stylesheet" href="../style.css">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Government Tenders API: Global Public Procurement &amp; Bids">
+<meta property="og:description" content="Search public tenders, RFPs and contract awards from 40+ countries: EU TED, SAM.gov, UK Find a Tender, Contracts Finder and more. One normalized JSON feed, daily.">
+<meta property="og:url" content="https://neob001.github.io/data-portfolio/government-tenders-api/">
+<meta property="og:site_name" content="factpipe Actor Tutorials">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Government Tenders API \u2014 Global Public Procurement Data",
+  "description": "Public tenders and contract awards from 40+ countries in one feed: EU TED, US SAM.gov, UK Find a Tender & Contracts Finder, Australia, Canada, Brazil and more. Filter by keyword, CPV/NAICS, country, value, deadline. $3.50 per 1,000 notices.",
+  "url": "https://neob001.github.io/data-portfolio/government-tenders-api/",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Any (cloud, runs on Apify)",
+  "offers": {
+    "@type": "Offer",
+    "priceCurrency": "USD",
+    "price": "3.5",
+    "description": "Pay-per-result pricing: $3.50 per 1,000 notice results",
+    "url": "https://apify.com/factpipe/government-tenders-api"
+  }
+}
+</script>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="../index.html">factpipe</a>
+    <span class="tagline">Actor tutorials &amp; API examples</span>
+  </div>
+</header>
+<main class="wrap actor-page">
+<h1>Government Tenders API — Global Public Procurement Data</h1>
+<p><strong>Public tenders, RFPs and contract awards from 40+ countries in one normalized feed: EU TED, US SAM.gov, UK Find a Tender and Contracts Finder, plus 16 national open-data platforms (Australia, Canada/Québec, Germany, Netherlands, Brazil, Peru, Ecuador and more). Filter by keyword, CPV/NAICS code, country, value and deadline. $3.50 per 1,000 notices.</strong></p>
+<p>Find <strong>government contracts to bid on</strong> and <strong>who won what</strong> without checking a dozen procurement portals. Every notice comes as the same flat JSON record, whatever the country: buyer, title, description, CPV/NAICS codes, estimated or awarded value, publication date, submission deadline, status (open, closed, awarded, cancelled) and a link to the official notice. The index is rebuilt every night from official APIs and open-data files, so a run takes seconds and never scrapes a portal. Use it for <strong>bid and tender alerts</strong> (new IT, construction or medical tenders in your countries every morning), <strong>sales prospecting</strong> (public buyers about to spend), <strong>market and competitor research</strong> (contract awards by sector and value) and <strong>AI agents</strong> that answer &quot;which open tenders match our product?&quot;.</p>
+<div class="quick-facts"><span class="badge">$3.50 / 1,000</span><a class="button" href="https://apify.com/factpipe/government-tenders-api" target="_blank" rel="noopener">View on Apify Store</a></div>
+<h2 id="quick-start">Quick start</h2>
+<ol><li>Click <strong>Start</strong> with the prefilled input: <code>keywords: [&quot;software&quot;]</code>, <code>openOnly: true</code>, <code>maxResults: 20</code>. The run takes a few seconds.</li><li>You get the 20 open calls for tender that mention software (title matches first), from every source, with buyer, country, deadline, value and notice link.</li><li>That first run costs at most <strong>$0.07</strong> (20 notices × $0.0035), which fits in Apify&#x27;s free monthly credit. Then narrow it: <code>countries: [&quot;DE&quot;, &quot;FR&quot;]</code>, <code>cpvCodes: [&quot;72&quot;]</code> (IT services), <code>minValue: 100000</code>, or schedule it daily with <code>sinceLastRun: true</code> to get only new notices.</li></ol>
+<h2 id="what-you-get">What you get</h2>
+<p>One flat record per notice. The same field names and types for every source:</p>
+<pre><code class="language-json">{
+  &quot;notice_id&quot;: &quot;uk-fts:108639-2026&quot;,
+  &quot;source&quot;: &quot;uk-fts&quot;,
+  &quot;country_code&quot;: &quot;GB&quot;,
+  &quot;buyer_name&quot;: &quot;Comann Eachdraidh Eirisgeidh&quot;,
+  &quot;buyer_country&quot;: &quot;GB&quot;,
+  &quot;title&quot;: &quot;Ionad Eilean nan Òige - Phase 3&quot;,
+  &quot;description_snippet&quot;: &quot;This document contains the Stage 1 Tender for the Community Hub project Ionad Eilean Na Òige. 1.2 Tender design information is currently being prepared by the appointed design team and is expected to be completed by early 2027. Comann Eachdraidh Eirisgeidh are looking to appoint a suitably qualified and experienced contractor on a first stage tender who will then work with the team to finalise the price, scope of works and programme before being appointed to carry out the works. 1.3 The first…&quot;,
+  &quot;notice_type&quot;: &quot;tender&quot;,
+  &quot;procedure_type&quot;: &quot;Open procedure&quot;,
+  &quot;status&quot;: &quot;open&quot;,
+  &quot;cpv_codes&quot;: [
+    &quot;45000000&quot;
+  ],
+  &quot;naics_codes&quot;: [],
+  &quot;unspsc_codes&quot;: [],
+  &quot;value_amount&quot;: 3000000,
+  &quot;value_currency&quot;: &quot;GBP&quot;,
+  &quot;published_at&quot;: &quot;2026-11-16T16:24:57Z&quot;,
+  &quot;deadline_at&quot;: &quot;2026-12-16T12:00:00Z&quot;,
+  &quot;award_date&quot;: null,
+  &quot;supplier_names&quot;: [],
+  &quot;lots_count&quot;: 1,
+  &quot;language&quot;: &quot;en&quot;,
+  &quot;notice_url&quot;: &quot;https://www.find-tender.service.gov.uk/Notice/108639-2026&quot;,
+  &quot;source_url&quot;: &quot;https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages/108639-2026&quot;,
+  &quot;fetched_at&quot;: &quot;2026-11-16T16:37:55.485Z&quot;
+}</code></pre>
+<p>(A real row from UK Find a Tender in the index of 2026-11-16: an open call for tender with its deadline, estimated value and CPV code. TED, SAM.gov and national-platform rows have exactly the same fields.)</p>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>notice_id</code></td><td>Stable ID <code>&lt;source&gt;:&lt;id&gt;</code>: the same notice has the same ID on every run</td></tr><tr><td><code>source</code></td><td><code>ted</code>, <code>sam</code>, <code>uk-fts</code>, <code>uk-cf</code>, or <code>ocds-&lt;country&gt;</code> for a national platform (see Coverage)</td></tr><tr><td><code>country_code</code>, <code>buyer_country</code></td><td>ISO country of the buying authority</td></tr><tr><td><code>buyer_name</code></td><td>The contracting authority (an organisation, never a person)</td></tr><tr><td><code>title</code>, <code>description_snippet</code></td><td>As published, in the notice&#x27;s language (TED titles also in English); the snippet is the first 500 characters</td></tr><tr><td><code>notice_type</code></td><td><code>planning</code> (prior information, sources sought), <code>tender</code> (call for tender, solicitation), <code>award</code>, <code>contract</code> (signed or modified), <code>cancellation</code>, <code>other</code></td></tr><tr><td><code>status</code></td><td><code>open</code> (deadline still ahead when you run it), <code>closed</code>, <code>awarded</code>, <code>cancelled</code>, <code>unknown</code></td></tr><tr><td><code>cpv_codes</code>, <code>naics_codes</code>, <code>unspsc_codes</code></td><td>Classification codes where the source publishes them</td></tr><tr><td><code>value_amount</code>, <code>value_currency</code></td><td>Awarded value for awards, estimated value otherwise; <code>null</code> when not published</td></tr><tr><td><code>published_at</code>, <code>deadline_at</code>, <code>award_date</code></td><td>ISO 8601 UTC</td></tr><tr><td><code>supplier_names</code></td><td>Awarded suppliers, <strong>organisations only</strong> (see FAQ)</td></tr><tr><td><code>lots_count</code>, <code>procedure_type</code>, <code>language</code></td><td>As published</td></tr><tr><td><code>notice_url</code></td><td>The official notice page; <code>source_url</code> is the API or open-data file it was read from</td></tr><tr><td><code>fetched_at</code></td><td>When our nightly index first read the notice</td></tr></tbody></table></div>
+<p><strong>No personal data.</strong> Contact names, e-mail addresses and phone numbers of procurement officers are never copied; e-mails and phone numbers inside descriptions are replaced by <code>[email redacted]</code> / <code>[phone redacted]</code>.</p>
+<h2 id="use-cases">Use cases</h2>
+<ul><li><strong>Tender alerts for bidders</strong>: every morning, the new calls for tender in your sector (CPV <code>72</code> IT, <code>45</code> construction, <code>33</code> medical, <code>90</code> cleaning and waste) and countries, with deadline and value. Schedule with <code>sinceLastRun: true</code> and send to Slack, e-mail or a Google Sheet.</li><li><strong>Public-sector sales prospecting</strong>: buyers that just published prior information notices or sources-sought notices are about to buy; award notices show who buys what and for how much.</li><li><strong>Competitive intelligence</strong>: contract awards by sector, buyer and value across the EU, UK and US; UK award notices list the winning companies.</li><li><strong>Market research and analysis</strong>: one schema for 40+ countries, ready for a data warehouse or a BI dashboard, instead of a different parser per portal.</li><li><strong>AI agents and RAG</strong>: an agent can call the Actor with keywords and filters and get clean, citable JSON with official notice links.</li></ul>
+<h2 id="code-examples">Copy-paste code examples</h2>
+<p>Every example runs the Actor and fetches its results in one call. Swap
+<code>YOUR_APIFY_TOKEN</code> for your own token from the
+<a href="https://console.apify.com/settings/integrations">Apify Console integrations page</a>,
+and edit the input to fit your own data.</p>
+<p><a class="button" href="https://apify.com/factpipe/government-tenders-api" target="_blank" rel="noopener">Run it in the Apify Console &rarr;</a></p>
+
+<h3>cURL</h3>
+<pre><code class="language-bash">curl &quot;https://api.apify.com/v2/acts/factpipe~government-tenders-api/run-sync-get-dataset-items?token=YOUR_APIFY_TOKEN&quot; \
+  -X POST \
+  -H &quot;Content-Type: application/json&quot; \
+  -d &#x27;{&quot;keywords&quot;: [&quot;software&quot;], &quot;openOnly&quot;: true, &quot;maxResults&quot;: 20}&#x27;</code></pre>
+
+<h3>Python (apify-client)</h3>
+<pre><code class="language-python">from apify_client import ApifyClient
+
+client = ApifyClient(&quot;YOUR_APIFY_TOKEN&quot;)
+
+run_input = {
+  &quot;keywords&quot;: [
+    &quot;software&quot;
+  ],
+  &quot;openOnly&quot;: true,
+  &quot;maxResults&quot;: 20
+}
+
+run = client.actor(&quot;factpipe/government-tenders-api&quot;).call(run_input=run_input)
+
+for item in client.dataset(run[&quot;defaultDatasetId&quot;]).iterate_items():
+    print(item)
+</code></pre>
+
+<h3>JavaScript (apify-client)</h3>
+<pre><code class="language-javascript">import { ApifyClient } from &#x27;apify-client&#x27;;
+
+const client = new ApifyClient({ token: &#x27;YOUR_APIFY_TOKEN&#x27; });
+
+const input = {
+  &quot;keywords&quot;: [
+    &quot;software&quot;
+  ],
+  &quot;openOnly&quot;: true,
+  &quot;maxResults&quot;: 20
+};
+
+const run = await client.actor(&#x27;factpipe/government-tenders-api&#x27;).call(input);
+
+const { items } = await client.dataset(run.defaultDatasetId).listItems();
+console.log(items);
+</code></pre>
+<h2 id="input">Input</h2>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Notes</th></tr></thead><tbody><tr><td><code>keywords</code></td><td>string[]</td><td>Words or phrases in the title or description, case- and accent-insensitive; title matches rank first. Empty = all notices</td></tr><tr><td><code>keywordMatch</code></td><td><code>any</code> \</td><td><code>all</code></td><td>Default <code>any</code></td></tr><tr><td><code>countries</code></td><td>string[]</td><td>ISO codes of the buying authority: <code>DE</code>, <code>FR</code>, <code>US</code>, <code>GB</code>, <code>AU</code>...</td></tr><tr><td><code>openOnly</code></td><td>boolean</td><td>Only notices whose submission deadline is still ahead at run time</td></tr><tr><td><code>noticeTypes</code></td><td>string[]</td><td><code>planning</code>, <code>tender</code>, <code>award</code>, <code>contract</code>, <code>cancellation</code>, <code>other</code></td></tr><tr><td><code>cpvCodes</code></td><td>string[]</td><td>CPV prefixes (<code>72</code> = IT services, <code>4523</code> = road works)</td></tr><tr><td><code>naicsCodes</code></td><td>string[]</td><td>NAICS prefixes (SAM.gov notices)</td></tr><tr><td><code>buyers</code></td><td>string[]</td><td>Text in the buyer&#x27;s name (<code>NHS</code>, <code>ministry of defence</code>, <code>Stadt</code>)</td></tr><tr><td><code>minValue</code>, <code>maxValue</code>, <code>currency</code></td><td>number, string</td><td>Value range in the notice&#x27;s own currency; set <code>currency</code> to compare like with like</td></tr><tr><td><code>publishedWithinDays</code></td><td>integer</td><td>Only notices published in the last N days</td></tr><tr><td><code>deadlineAfter</code></td><td>date</td><td>Only notices with a deadline on or after this date</td></tr><tr><td><code>sources</code></td><td>string[]</td><td>Limit to sources (<code>ted</code>, <code>sam</code>, <code>uk-fts</code>, <code>uk-cf</code>, <code>ocds-au</code>...)</td></tr><tr><td><code>sortBy</code></td><td><code>relevance</code> \</td><td><code>newest</code> \</td><td><code>deadline</code> \</td><td><code>value</code></td><td>Default: relevance with keywords, deadline with <code>openOnly</code>, else newest</td></tr><tr><td><code>sinceLastRun</code></td><td>boolean</td><td>Only notices added to the index since this Actor last delivered for the same filters</td></tr><tr><td><code>maxResults</code></td><td>integer</td><td>Default 100</td></tr></tbody></table></div>
+<p><strong>How it works.</strong> A nightly job on our side reads every source through its official API or open-data file, normalizes each notice to the record above, removes notices published twice (an above-threshold German tender on TED and on the national platform is one row), and publishes a compact index. The Actor reads only the parts of that index your filters need (by source, country, deadline and publication date), so most runs finish in seconds. Statuses are recomputed when you run it: a tender whose deadline passed this morning is <code>closed</code>.</p>
+<h2 id="pricing-pay-per-event">Pricing (pay per event)</h2>
+<div class="table-wrap"><table><thead><tr><th>Event</th><th>Price</th><th>Meaning</th></tr></thead><tbody><tr><td><code>notice-result</code></td><td><strong>$3.50 per 1,000</strong> ($0.0035 each)</td><td>One tender, award or contract notice delivered. <strong>No start fee.</strong> Runs with no matching notice are never charged.</td></tr></tbody></table></div>
+<p>Set a maximum charge per run in Apify, and the Actor stops cleanly when it is reached.</p>
+<h2 id="use-with-ai-agents-mcp">Use with AI agents (MCP)</h2>
+<p>AI agents can find, run and pay for this Actor on their own; nothing to set up on our side.</p>
+<ul><li><strong>Connect:</strong> add <code>https://mcp.apify.com?tools=factpipe/government-tenders-api</code> to Claude, ChatGPT, Cursor, VS Code or any other MCP client and sign in with your Apify account. The agent sees the input schema, a description of every output field and this README.</li><li><strong>Example:</strong> &quot;Find open IT tenders in Germany and Austria worth over €100,000&quot; becomes the input <code>{&quot;countries&quot;: [&quot;DE&quot;, &quot;AT&quot;], &quot;cpvCodes&quot;: [&quot;72&quot;], &quot;openOnly&quot;: true, &quot;minValue&quot;: 100000, &quot;currency&quot;: &quot;EUR&quot;, &quot;maxResults&quot;: 20}</code>.</li><li><strong>Cap the spend:</strong> pass <code>maxTotalChargeUsd</code> when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the notices already delivered; you are never charged above it.</li><li><strong>Output:</strong> flat JSON with the same fields on every run, read from official sources by fixed rules (no language model, no estimates), so results can be cited with their <code>notice_url</code>. <code>allFieldsDatasetUrl</code> in the run output has every field; <code>resultsDatasetUrl</code> has the table columns.</li></ul>
+<h2 id="coverage">Coverage</h2>
+<p>The index keeps every notice published in the last <strong>90 days</strong> plus older calls for tender that are still open, and is rebuilt nightly.</p>
+<div class="table-wrap"><table><thead><tr><th>Source</th><th>Countries</th><th>What</th><th>Refresh</th></tr></thead><tbody><tr><td><strong>TED</strong> (Tenders Electronic Daily), EU Publications Office</td><td>EU 27, EEA, candidate countries, EU institutions</td><td>Above-threshold calls for tender, prior information, contract awards, modifications (~3,300 notices per working day)</td><td>daily</td></tr><tr><td><strong>SAM.gov</strong> Contract Opportunities, US GSA</td><td>United States (federal)</td><td>Solicitations, presolicitations, sources sought, award notices, special notices; NAICS codes</td><td>daily</td></tr><tr><td><strong>UK Find a Tender</strong></td><td>United Kingdom</td><td>Above-threshold notices (Procurement Act 2023 and legacy), awards with supplier company numbers</td><td>daily</td></tr><tr><td><strong>UK Contracts Finder</strong></td><td>England and UK-wide</td><td>Below-threshold opportunities and awards</td><td>daily</td></tr><tr><td><strong>National platforms</strong> via the Open Contracting Data Registry</td><td>Australia (AusTender), Canada (Québec SEAO), Germany (oeffentlichevergabe.de), Netherlands (TenderNed), Brazil (Compras.gov.br), Peru (OECE), Ecuador (SERCOP), Paraguay (DNCP), Guatemala, Honduras, South Africa (eTenders), UK Scotland (Public Contracts Scotland), Uganda, Zambia, Bulgaria, Greece</td><td>Tenders, awards and contracts in OCDS format; UNSPSC codes where published</td><td>when the registry collects new data (about monthly)</td></tr></tbody></table></div>
+<p>National-platform records reflect the platform&#x27;s last open-data release, so their statuses and award data can lag the live portal by a few weeks; <code>fetched_at</code> shows when we first indexed each notice. Some platforms&#x27; open data has no link to a notice page (<code>notice_url</code> is then <code>null</code>; search the platform for the title).</p>
+<h2 id="sources-and-licences">Sources and licences</h2>
+<p>Only official APIs and open-data files whose terms allow reuse; robots.txt is checked for every host.</p>
+<div class="table-wrap"><table><thead><tr><th>Source</th><th>Access</th><th>Licence / reuse terms</th></tr></thead><tbody><tr><td>TED</td><td>TED Search API (anonymous, documented for reusers)</td><td>Reuse of Commission documents, Decision 2011/833/EU (attribution: © European Union, TED)</td></tr><tr><td>SAM.gov</td><td>Public Contract Opportunities data extract (no account, no key)</td><td>US Government work, public domain</td></tr><tr><td>Find a Tender, Contracts Finder</td><td>Official OCDS APIs</td><td>Open Government Licence v3.0 (Crown copyright)</td></tr><tr><td>National platforms</td><td>Bulk files of the <a href="https://data.open-contracting.org">Open Contracting Data Registry</a></td><td>Per publisher: CC BY 4.0 (Québec, Guatemala, Honduras, Paraguay, Peru, Zambia, Brazil, Greece), CC BY 3.0 AU (Australia), CC BY 3.0 EC (Ecuador), CC0 (Germany, Netherlands, Bulgaria), OGL v3.0 (Scotland), ODC-By (Uganda), ODC PDDL (South Africa)</td></tr></tbody></table></div>
+<h2 id="faq">FAQ</h2>
+<p><strong>Is this the full text of each tender?</strong><br>
+No: title, the first 500 characters of the description, codes, values and dates, plus the official notice link for the tender documents. That keeps runs fast and cheap; open <code>notice_url</code> for the full notice.</p>
+<p><strong>Why are supplier names empty for most awards?</strong><br>
+By design. Many suppliers are sole traders, and their names are personal data. We list a supplier only when it carries a company or charity register number that only organisations have (today: UK Companies House and UK charity registers, on UK Find a Tender and Contracts Finder awards). Everything else stays empty rather than risk listing a person.</p>
+<p><strong>Can I search in English across all countries?</strong><br>
+TED titles come in English as well as the original language. Other notices are in their original language (German, Spanish, Portuguese, Dutch...), so add the local word too (<code>[&quot;software&quot;, &quot;Software&quot;, &quot;logiciel&quot;]</code>) or filter by CPV code, which is language-independent.</p>
+<p><strong>How fresh is it?</strong><br>
+TED, SAM.gov and the UK sources are read every night. National platforms follow the Open Contracting Data Registry&#x27;s collections (about monthly).</p>
+<p><strong>Does it replace the EU TED and SAM.gov Actors?</strong><br>
+It covers both sources with the same filters (CPV, NAICS, countries, keywords, incremental mode) plus 18 more, in one schema.</p>
+<p><strong>Can I call it from Python, JavaScript, Make, Zapier or an AI agent?</strong><br>
+Yes, through the Apify API, the official clients, Apify integrations (Make, Zapier, n8n, Google Sheets, Slack) or the Apify MCP server.</p>
+<h2 id="reliability">Reliability</h2>
+<p>Official APIs and open-data files only, read by a nightly job with retries, backoff and per-host rate limits; the Actor itself reads a static index, so portal outages never fail your run. A <code>RUN_SUMMARY</code> record is written on every run.</p>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p><a href="../index.html">All factpipe Actor tutorials</a> &middot; <a href="https://apify.com/factpipe" target="_blank" rel="noopener">factpipe on Apify</a></p>
+    <p class="muted">Generated from each Actor's README. Pricing shown is pay-per-result; see the Apify Console for current details.</p>
+  </div>
+</footer>
+</body>
+</html>

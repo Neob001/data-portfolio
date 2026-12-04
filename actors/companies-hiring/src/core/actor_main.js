@@ -17,8 +17,10 @@ export const RUN_MODES = ['jobs', 'companies-by-technology'];
  * @param toOptions raw input -> normalizeInput() options (throws a readable Error on bad input)
  * @param noBoardsMessage badRefs -> status message when live mode has no usable board left
  * @param modes accept `mode` ("jobs" default | "companies-by-technology", see RUN_MODES)
+ * @param aggregators aggregator sources this Actor also searches (transform.js AGGREGATOR_SOURCES), e.g. ['himalayas'];
+ *   default none: their rows are in a separate part of the index that the Actor then never reads
  */
-export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsMessage = noSupportedBoardsMessage, runFeeEvent = null, modes = false }) {
+export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsMessage = noSupportedBoardsMessage, runFeeEvent = null, modes = false, aggregators = [] }) {
   await Actor.init();
   const started = Date.now();
   const input = (await Actor.getInput()) ?? {};
@@ -66,6 +68,7 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
       charge: (ev) => Actor.charge(ev),
       tracker: inc?.tracker ?? null,
       log: (m) => log.info(m),
+      aggregators,
     });
     await inc?.save({ truncated: summary.stop_reason !== 'exhausted', runSince });
   } catch (e) {
@@ -104,6 +107,8 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
     description_boards_failed: summary.description_boards_failed,
     description_jobs_fetched: summary.description_jobs_fetched,
     description_jobs_failed: summary.description_jobs_failed,
+    description_blocks_fetched: summary.description_blocks_fetched,
+    description_blocks_failed: summary.description_blocks_failed,
     boards_truncated: summary.boards_truncated,
     shards_read: summary.shards_read,
     shards_failed: summary.shards_failed,

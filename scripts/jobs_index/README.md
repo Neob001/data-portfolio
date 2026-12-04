@@ -88,7 +88,7 @@ A Workday "board" is one public career site, `https://<tenant>.<wdN>.myworkdayjo
 From 2026-11-16 Workday answers `robots.txt` with HTTP 429 to cloud IPs (GitHub runners, Apify) while the same request from the owner's Mac gets 200; the cloud build fell from ~4,000 sites / ~350k jobs to 10-161 sites, and longer 429 backoff did not help (11-19: 905 x 429, 122 pauses). So:
 
 - `workday_local.sh` (run nightly by the local scheduled task `workday-local`, see `routines/workday_local.md`) runs **the same** `build_index.mjs --ats workday` from a detached worktree of `origin/main` (robots.txt rule R1 per host, same pacing, 429 backoff, newest 500 jobs per site; queue budget 150 min since nothing else runs in parallel), with `--emit-boards`: every board added is written as one gzipped JSON line `{board, name, jobs}` plus a final `{"_end": true, built_at, boards, jobs, by_ats}` line. It force-pushes that file (`workday_boards.jsonl.gz`, ~20 MB for all of Workday: no descriptions in Workday lists) as the only commit of the data-only branch **`workday-data`**, from a separate bare repo (`~/Library/Caches/factpipe-workday/data.git`), so the repo's own checkout and history are untouched.
-- The nightly workflow fetches that branch and passes `--boards-from workday_boards.jsonl.gz`: if the file is complete, <= 72 h old (`--boards-from-max-age-h 72`; 36 h until 2026-11-30) and has >= 500 boards (`--boards-from-min-boards`), its boards go through `IndexWriter.addBoard` exactly as fetched ones (dedupe, shards, directory, companies_tech), Workday is **not** requested from the cloud, and `build_report.json` shows `boards_from` (used / reason / built_at) and `by_ats.workday.source = "boards-from"`. Otherwise the build fetches Workday itself, as before.
+- The nightly workflow fetches that branch and passes `--boards-from workday_boards.jsonl.gz`: if the file is complete, <= 168 h old (`--boards-from-max-age-h 168` since 2026-12-03; 72 h before, 36 h until 2026-11-30; age and minimum are checked per platform, the file also holds Workable since 2026-12-03) and has >= 500 boards (`--boards-from-min-boards`), its boards go through `IndexWriter.addBoard` exactly as fetched ones (dedupe, shards, directory, companies_tech), Workday is **not** requested from the cloud, and `build_report.json` shows `boards_from` (used / reason / built_at) and `by_ats.workday.source = "boards-from"`. Otherwise the build fetches Workday itself, as before.
 - If the Mac misses runs for 3 days the file goes stale and the index loses Workday until the next local run (the build step limit is 200 min, so a cloud Workday fallback can no longer time out the whole build, as on 2026-11-28/29).
 
 ## Personio and Teamtailor (added 2026-10-14, owner approval J5)
@@ -113,6 +113,36 @@ Same robots rule as the other career sites (R1): **robots.txt of each company ho
 - **Pinpoint** (`{co}.pinpointhq.com`, token = subdomain). Discovery: `discover_boards.py --ats pinpoint` (Common Crawl, `*.pinpointhq.com`) → `pinpoint_candidates.json`. Board = `/postings.json` (all postings with description sections, department, division, employment type, workplace type and published compensation; no posting date). `reporting_to` (a person) is never copied. The job page's JSON-LD gives `datePosted` and the country. `job_id = pinpoint:{co}:{posting uuid}` (the id in the public URL). `pinpoint.pinpointhq.com` itself is `Disallow: /`.
 - **Terms (re-read 2026-11-16):** Employ's [JazzHR Terms of Service](https://www.employinc.com/jazzhr-terms-of-service/) and [Terms of Use](https://www.employinc.com/terms-of-service/) are customer agreements (Order Form / registration, "Customer's internal use"); neither mentions robots, scraping, crawling or reading published career pages, and applytojob.com pages link no other site terms. Pinpoint: no public ToS clause found (AUP bans harvesting e-mail addresses only; we redact them). Re-check Employ's legal pages before each release (sister brand Jobvite's terms do ban scraping).
 - **Nightly build:** two more parallel queues (`--jazzhr-budget-min 80`, `--pinpoint-budget-min 30`), one request in flight per host, ≤4 resp. ≤2 request starts/s per platform, two passes each. Pass 1 reads lists (robots.txt + one request per board); pass 2 reads job pages, only for jobs not read on an earlier night, at most `--jazzhr-max-details 15` / `--pinpoint-max-details 10` per board, while the budget lasts (large boards fill over several nights; a job without page data is indexed from the list, undated). State between nights: `state/hosted/<ats>.json.gz` (restored with the rest of `state/`): each board's last list and the trimmed page data. JazzHR boards whose job set in tonight's sitemaps is unchanged since their last read (read < `--jazzhr-refresh-days 7` ago) get no list request and keep their original `fetched_at`; never-read boards go first. A board not reached in pass 1 or failing transiently is carried for ≤ `--hosted-carry-days 3`, minus jobs that left the sitemaps. Delivery: JazzHR jobs get their job page (description; 404/410 = closed, not charged); Pinpoint re-reads `postings.json`.
+
+## Himalayas (added 2026-12-04, owner approval "source himalayas-api" 2026-12-03, rule 3 Tier A)
+
+A remote job board, not an employer's ATS board: `build_index.mjs --himalayas` reads its public JSON API
+(`https://himalayas.app/jobs/api?limit=20&cursor=...`, no key, newest first, ~121,000 jobs, 20 per request) with one
+request in flight, >= 1 s between request starts, robots.txt read first (rule R1), inside `--himalayas-budget-min`
+(120). Its API terms forbid passing listings to other job boards and aggregators; the owner approved it as Tier A on
+2026-12-03 knowing that (it supersedes the REJECT of 2026-11-03). What their terms ask of API users is kept: `apply_url`
+is their `applicationLink`, `job_url` is the Himalayas job page, `ats` is `himalayas`.
+
+- **Separate part of the index.** Himalayas jobs are not in `manifest.shards` or the directory. They are in
+  `manifest.agg.himalayas` (`shards`, `desc`, counts, `complete`, `stop_reason`). An Actor reads them only when its
+  `main.js` passes `aggregators: ['himalayas']` (Jobs Feed only), so no other Actor's output, schema or company counts
+  change, and an Actor built before the source existed cannot meet a row it does not know.
+- **Duplicates.** A Himalayas job is left out when any employer board in the same build has the same company and
+  title (`companyTitleKey`: location text and words like "remote" in the title are ignored). Measured 2026-12-04 on the
+  2,934 newest jobs against the Greenhouse, Lever, Ashby, JazzHR and Personio parts of the index: 8.1% left out.
+- **Descriptions.** Employer-board descriptions are fetched live at run time; there is nothing to re-read for a
+  Himalayas job without calling Himalayas from every customer run, so the full text is stored with the index:
+  `desc/himalayas-<n>.jsonl.br`, `[job_id, text]` lines, 4,000 jobs per file (newest first, ~4 MB each), and each slim record's
+  `d` names its file. A run downloads only the files of the jobs it delivers. No request goes to Himalayas at run time.
+- **Failure.** 429/403: pause (30 s doubling, at most 5 min), stop for the night after 6 in a row or a Retry-After
+  over 10 min; 5 failed requests in a row or an unexpected response shape also stop it. Whatever was read stays (the
+  newest jobs), `complete: false`, and the build goes on. No state is kept between nights.
+- **Measured 2026-12-04** (owner's Mac, 60 pages): 1.2 s per page, no 429, every response served from their CDN cache;
+  1,196 jobs = 0.28 MB of slim shards + 1.1 MB of descriptions (so ~26 MB + ~115 MB for the whole list); a 1,000-row
+  delivery with descriptions from a local copy: 0.25 s.
+- **GitHub runner check 2026-12-03** (temporary workflow on this branch, run 47138136465): 300 pages / 6,000 jobs at
+  1 request/s read to the end with no 429 and no failed request, in under 8 minutes.
+- Sample without the employer boards: `node build_index.mjs --ats none --himalayas --himalayas-max-pages 50 --out /tmp/him`.
 
 ## Index format (v2: slim search index)
 
@@ -204,7 +234,7 @@ For `actors/companies-by-technology` and the Jobs Feed `mode: "companies-by-tech
 - **Pure scan of all 38 shards with no match:** 3.4 s, 43 MB read.
 
 Shrink guard (2026-11-21): a local run that reads < 60% of the boards of the last push (kept in
-`~/Library/Caches/factpipe-workday/last_pushed`) is not pushed while that push is < 72 h old, so a Workday maintenance
+`~/Library/Caches/factpipe-workday/last_pushed`) is not pushed while that push is < 168 h old, so a Workday maintenance
 window or outage never replaces a good file (`WORKDAY_FORCE_PUSH=1` overrides). The scheduled task skips Saturdays
 (Workday weekly maintenance, Friday ~23:00-03:00 Pacific = Saturday 07:00-11:00 UTC).
 

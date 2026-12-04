@@ -89,7 +89,7 @@
     "ats": {
       "title": "Job-board platforms",
       "type": "array",
-      "description": "Only jobs from these applicant tracking systems. Empty = all.",
+      "description": "Only jobs from these platforms: employer job boards on ten applicant tracking systems, plus the Himalayas remote job board. Empty = all.",
       "editor": "select",
       "items": {
         "type": "string",
@@ -103,7 +103,8 @@
           "personio",
           "teamtailor",
           "jazzhr",
-          "pinpoint"
+          "pinpoint",
+          "himalayas"
         ],
         "enumTitles": [
           "Greenhouse",
@@ -115,7 +116,8 @@
           "Personio",
           "Teamtailor",
           "JazzHR",
-          "Pinpoint"
+          "Pinpoint",
+          "Himalayas (remote job board)"
         ]
       }
     },

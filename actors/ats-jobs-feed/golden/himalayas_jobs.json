@@ -1,0 +1,195 @@
+{
+ "_note": "Real GET https://himalayas.app/jobs/api?limit=20 response of 2026-12-03, trimmed to 6 jobs (descriptions cut to ~700 chars, long country lists to 8).",
+ "updatedAt": 1796309243,
+ "offset": 0,
+ "limit": 20,
+ "totalCount": 120698,
+ "nextCursor": "MjAyNi0xMi0wM1QxNDo0MzowNS44NDQyNjhafDI2MDY0OTk",
+ "jobs": [
+  {
+   "title": "1211 - Social Media Content & Community Manager",
+   "excerpt": "We Make Remote Work Remarkable • TopTalent from LatAm Hello!",
+   "companyName": "GoFasti",
+   "companySlug": "gofasti",
+   "companyLogo": "https://cdn-images.himalayas.app/mkq7vgtrpv0gkvsvgxrhrhpaggir",
+   "employmentType": "Contractor",
+   "minSalary": 1600,
+   "maxSalary": 2600,
+   "salaryPeriod": "monthly",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": "USD",
+   "locationRestrictions": [
+    "Anguilla",
+    "Antigua and Barbuda",
+    "Argentina",
+    "Aruba",
+    "Bahamas",
+    "Barbados",
+    "Belize",
+    "Bermuda"
+   ],
+   "timezoneRestrictions": [
+    -8,
+    -7,
+    -6,
+    -5,
+    -4,
+    -3
+   ],
+   "categories": [
+    "Social-Media-Manager",
+    "Social-Media-Content-Manager",
+    "Community-Manager",
+    "Digital-Marketing-Manager",
+    "Content-Marketing-Manager"
+   ],
+   "parentCategories": [
+    "Marketing"
+   ],
+   "description": "<div class=\"content-intro\">\n<p><strong>We Make Remote Work Remarkable</strong><strong> • TopTalent from LatAm</strong></p>\n<p>Hello! We are <strong><a href=\"https://himalayas.app/companies/gofasti\">GoFasti</a>, </strong>a Talent-as-a-Service. <a href=\"https://himalayas.app/companies/gofasti\">GoFasti</a> bridges the gap between world-class developers and designers from LatAm and first-class companies around the globe. </p>\n</div><p>We need an English-fluent<strong> Social Media Content &amp; Community Manager</strong>, based in Latin America, available to work remotely.<br>",
+   "pubDate": 1796309183,
+   "expiryDate": 1801493183,
+   "applicationLink": "https://himalayas.app/companies/gofasti/jobs/1211-social-media-content-community-manager?utm_source=api",
+   "guid": "https://himalayas.app/companies/gofasti/jobs/1211-social-media-content-community-manager"
+  },
+  {
+   "title": "Copywriter - Pleno | V4 Augusto & Co",
+   "excerpt": "Na V4 Company, desafiamos o mercado e entregamos resultados reais.",
+   "companyName": "V4 Company",
+   "companySlug": "v4-company",
+   "companyLogo": "https://cdn-images.himalayas.app/velcn7y03g647jyypi0p5qas4cf4",
+   "employmentType": "Contractor",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": null,
+   "locationRestrictions": [],
+   "timezoneRestrictions": [],
+   "categories": null,
+   "parentCategories": [],
+   "description": "<p>Na <a href=\"https://himalayas.app/companies/v4-company\">V4 Company</a>, desafiamos o mercado e entregamos resultados reais. Nosso time de Accounts tem um papel essencial na conexão entre estratégia e performance, garantindo previsibilidade e expansão dos negócios de nossos clientes.</p><p><strong>Sobre o ambiente de trabalho, é importante você saber que:</strong></p><ul>\n<li>Somos guiados por atitudes claras e transparentes em nossa rotina, que nos permitem fazer o máximo para nossos clientes. Trabalhamos de modo colaborativo, o que significa que confiamos nas pessoas que estão do nosso lado.</li>\n",
+   "pubDate": 1796309223,
+   "expiryDate": 1801493222,
+   "applicationLink": "https://himalayas.app/companies/v4-company/jobs/copywriter-pleno-v4-augusto-co?utm_source=api",
+   "guid": "https://himalayas.app/companies/v4-company/jobs/copywriter-pleno-v4-augusto-co"
+  },
+  {
+   "title": "Analista DevOps Pleno",
+   "excerpt": "A 4Smart está em busca de um Analista DevOps Pleno para fortalecer nosso time e apoiar a evolução contínua dos nossos produtos e operações.",
+   "companyName": "4SMART CLOUD LTDA",
+   "companySlug": "4smart-cloud-ltda",
+   "companyLogo": "https://cdn-images.himalayas.app/569quuawtagfhv281mo6aqko4vk0",
+   "employmentType": "Contractor",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "Brazil"
+   ],
+   "timezoneRestrictions": [
+    -5,
+    -4,
+    -3,
+    -2
+   ],
+   "categories": [
+    "DevOps-Engineer",
+    "DevOps-Analyst",
+    "Site-Reliability-Engineer",
+    "Cloud-Engineer"
+   ],
+   "parentCategories": [
+    "Developer"
+   ],
+   "description": "<p>A 4Smart está em busca de um <strong>Analista DevOps Pleno</strong> para fortalecer nosso time e apoiar a evolução contínua dos nossos produtos e operações. Procuramos alguém com visão prática, autonomia e vontade de crescer em um ambiente dinâmico e colaborativo.</p><p>O papel de um <strong>Analista DevOps Pleno</strong> envolve integrar desenvolvimento e operações para garantir que aplicações e serviços sejam entregues, operados e evoluídos com alta confiabilidade, segurança, observabilidade e eficiência. Esse profissional será responsável por desenhar, implementar e manter pipelines de automação, infraestrutura em cloud e práticas de monitoramento contínuo, reduzindo o tempo entre uma ",
+   "pubDate": 1796309243,
+   "expiryDate": 1801493242,
+   "applicationLink": "https://himalayas.app/companies/4smart-cloud-ltda/jobs/analista-devops-pleno?utm_source=api",
+   "guid": "https://himalayas.app/companies/4smart-cloud-ltda/jobs/analista-devops-pleno"
+  },
+  {
+   "title": "Consultor(a) SAP MM Sênior | S/4HANA Cloud Public Edition",
+   "excerpt": "Atuar na implementação, evolução e suporte do módulo MM (Procure-to-Pay e gestão de estoques) em SAP S/4HANA Cloud Public Edition, conduzindo Fit-to-Standard, configuração via Central Business Configuration e aderência ao padrão (clean core).",
+   "companyName": "NIMBL",
+   "companySlug": "avvale",
+   "companyLogo": "https://cdn-images.himalayas.app/4y1cmnpzny6wzgodej25czt04tw6",
+   "employmentType": "Contractor",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "Brazil"
+   ],
+   "timezoneRestrictions": [
+    -5,
+    -4,
+    -3,
+    -2
+   ],
+   "categories": [
+    "SAP-Consultant",
+    "Sap-Mm-Consultant",
+    "SAP-S-4HANA-Consultant",
+    "Functional-Consultant",
+    "ERP-Consultant"
+   ],
+   "parentCategories": [
+    "Developer"
+   ],
+   "description": "<p>Atuar na implementação, evolução e suporte do módulo MM (Procure-to-Pay e gestão de estoques) em SAP S/4HANA Cloud Public Edition, conduzindo Fit-to-Standard, configuração via Central Business Configuration e aderência ao padrão (clean core).</p><h3>Requisitos</h3><h3>Responsabilidades</h3><p>Conduzir workshops Fit-to-Standard e levantar gaps usando SAP Best Practices e scope items.<br>Configurar o processo Procure-to-Pay: requisições de compra, cotações, pedidos de compra, contratos e acordos de fornecimento, recebimento de mercadorias e verificação de fatura (MIRO).",
+   "pubDate": 1796309164,
+   "expiryDate": 1801493163,
+   "applicationLink": "https://himalayas.app/companies/avvale/jobs/consultor-a-sap-mm-senior-s-4hana-cloud-public-edition?utm_source=api",
+   "guid": "https://himalayas.app/companies/avvale/jobs/consultor-a-sap-mm-senior-s-4hana-cloud-public-edition"
+  },
+  {
+   "title": "Melhor Envio | Analista de Atendimento | Afirmativa para Pessoas com Deficiência",
+   "excerpt": "💙Esta vaga é exclusiva para Pessoas com Deficiência (PcD).",
+   "companyName": "LWSA",
+   "companySlug": "lwsa",
+   "companyLogo": "",
+   "employmentType": "Full Time",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Mid-level"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "Brazil"
+   ],
+   "timezoneRestrictions": [
+    -5,
+    -4,
+    -3,
+    -2
+   ],
+   "categories": [
+    "Analista-De-Atendimento",
+    "Customer-Support-Analyst",
+    "Technical-Support-Analyst",
+    "Customer-Experience-Analyst"
+   ],
+   "parentCategories": [],
+   "description": "<p>💙<strong>Esta vaga é exclusiva para Pessoas com Deficiência (PcD).</strong></p><p>🔍<strong>Sobre a área:</strong></p><p>O time de Experiência do Cliente do Melhor Envio é composto atualmente por 13 pessoas e atua com foco total na resolução de dúvidas e desafios técnicos e logísticos<sup>. Nosso objetivo diário é proporcionar a melhor experiência aos lojistas na utilização da plataforma, em um ambiente que valoriza o desenvolvimento técnico e a excelência no atendimento<sup>.</sup></sup></p><p>💼<strong>Responsabilidades e atividades do dia a dia:</strong></p><ul>\n<li><p>Atendimento a lojistas em alto volume, realizado exclusivamente via tickets<sup>; </sup></p></li>\n<li>",
+   "pubDate": 1796309225,
+   "expiryDate": 1801493225,
+   "applicationLink": "https://himalayas.app/companies/lwsa/jobs/melhor-envio-analista-de-atendimento-afirmativa-para-pessoas-com-deficiencia?utm_source=api",
+   "guid": "https://himalayas.app/companies/lwsa/jobs/melhor-envio-analista-de-atendimento-afirmativa-para-pessoas-com-deficiencia"
+  }
+ ]
+}

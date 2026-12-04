@@ -40,10 +40,17 @@
 // Technographics: with every board's jobs still holding their full description text, IndexWriter (option tech) also
 // writes companies_tech.json.gz: per board, the technologies (src/core/tech.js) named in each kept job's title and
 // description. No extra request; measured cost in build_report.json (companies_tech.extract_ms).
+// Himalayas (--himalayas, owner APPROVE 2026-12-03; off by default): a remote job board with a public JSON API
+// (himalayas.app/jobs/api, 20 jobs per request, cursor paging, newest first; no key). One request in flight, >=
+// --himalayas-gap-ms between request starts, robots.txt read first, inside --himalayas-budget-min, in parallel with the
+// employer-board queues. Its jobs go to a separate part of the index (manifest.agg.himalayas, IndexWriter.addAggregated):
+// jobs whose company + title an employer board already has are left out, and full descriptions are stored next to the
+// shards (no request to Himalayas at Actor run time). A read cut short (budget, rate limit) keeps the newest jobs read.
 // Zero-token, deterministic. Needs node >= 22; imports only node builtins and the Actor's src/.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
-import { gzipSync, gunzipSync, createGzip } from 'node:zlib';
-import { createWriteStream } from 'node:fs';
+import { gzipSync, gunzipSync, createGzip, createGunzip } from 'node:zlib';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -52,7 +59,7 @@ import { execFile } from 'node:child_process';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../actors/ats-jobs-feed/src');
 const { fetchBoard, compactDetail, readJobPages } = await import(join(SRC, 'feed.js'));
-const { boardHost, mergeJobDetail } = await import(join(SRC, 'core/transform.js'));
+const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API } = await import(join(SRC, 'core/transform.js'));
 const { robotsVerdict } = await import(join(SRC, 'core/robots.js'));
 const { IndexWriter } = await import(join(SRC, 'index_writer.js'));
 const { fetchJson, FetchError } = await import(join(SRC, 'lib/http.js'));
@@ -120,6 +127,10 @@ const { values: args } = parseArgs({
     // cloud IPs since 2026-11-16). --emit-boards writes every board this run adds (board, name, jobs) as gzipped JSON lines
     // + a final {"_end": ...} line; --boards-from reads such a file and adds its boards instead of fetching their ATSs,
     // when it is complete, <= --boards-from-max-age-h old and has >= --boards-from-min-boards boards (else: fetch as usual).
+    himalayas: { type: 'boolean', default: false }, // also read the Himalayas job board API (manifest.agg.himalayas)
+    'himalayas-budget-min': { type: 'string', default: '120' }, // stop paging after this long (a full read: ~6,100 requests)
+    'himalayas-gap-ms': { type: 'string', default: '1000' }, // between request starts
+    'himalayas-max-pages': { type: 'string', default: '0' }, // 0 = to the end of the list (samples: e.g. 50)
     'emit-boards': { type: 'string', default: '' },
     'boards-from': { type: 'string', default: '' },
     'boards-from-max-age-h': { type: 'string', default: '36' },
@@ -196,6 +207,86 @@ async function getText(url, { accept = null, meta = false, retries = 2, timeoutM
     return meta ? { status, text, contentType } : text;
   }
   throw last;
+}
+
+/**
+ * Read the Himalayas jobs API page by page into writer.addAggregated('himalayas', ...). Never throws: a failure ends
+ * the read and what was read so far stays. -> stats for the build report.
+ * Stops: end of the list (complete), time budget, --himalayas-max-pages, robots.txt not allowing /jobs/api, a 429
+ * whose Retry-After ends after the time budget or 6 pauses in a row, 5 failed requests in a row, or a cursor that repeats.
+ */
+export async function readHimalayas(writer, { endsAt, gapMs = 1000, maxPages = 0, getJson = fetchJson, getRobots = getText, log = console.error, now = () => Date.now(), wait = sleep } = {}) {
+  const st = { pages: 0, listed: 0, jobs: 0, skipped: 0, total: null, complete: false, stop_reason: null, rate_limited: 0, retry_after_s: null, paused_s: 0, errors: 0, seconds: 0 };
+  const t0 = now();
+  const done = (why) => { st.stop_reason = why; st.seconds = Math.round((now() - t0) / 1000); return st; };
+  // robots.txt rule R1: read first (2xx), and it must allow the API path.
+  const robots = await getRobots('https://himalayas.app/robots.txt', { accept: 'text/plain', meta: true, retries: 1, timeoutMs: 30000 })
+    .catch((e) => (e?.status ? { status: e.status, text: '' } : { error: e?.message || 'unreachable' }));
+  const verdict = robotsVerdict(robots, ROBOTS_AGENT, ['/jobs/api']);
+  if (!verdict.allowed) { log(`  himalayas: not read (${verdict.reason})`); return done(`robots: ${verdict.reason}`.slice(0, 120)); }
+  let cursor = null;
+  let pauses = 0;
+  let failures = 0;
+  let nextStart = 0;
+  const cursors = new Set();
+  for (;;) {
+    if (maxPages && st.pages >= maxPages) return done('max_pages');
+    await wait(Math.min(nextStart, endsAt) - now());
+    if (now() >= endsAt) return done('budget');
+    nextStart = now() + gapMs;
+    let page;
+    try {
+      page = await getJson(`${HIMALAYAS_API}?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        { headers: { 'User-Agent': UA }, retries: 1, timeoutMs: 60000, minDelayMs: 5000, maxRetryAfterMs: 60000 });
+    } catch (e) {
+      if (e.status === 429 || e.status === 403) {
+        st.rate_limited += 1;
+        pauses += 1;
+        // Retry-After is the API saying when to come back (set on the error only when it is longer than a minute).
+        // One that ends inside tonight's time budget is waited out, then the same page is asked for again; a longer
+        // one ends the read. The value goes into the build report (retry_after_s): build #87 of 2026-12-04 stopped
+        // after 2,187 requests and did not record how long the API asked us to wait.
+        const ra = Number.isFinite(e.retryAfterMs) ? e.retryAfterMs : null;
+        if (ra !== null) st.retry_after_s = Math.round(ra / 1000);
+        const backoff = Math.min(RATE_LIMIT.maxCooldownMs, RATE_LIMIT.firstCooldownMs * 2 ** (pauses - 1));
+        const ms = ra === null ? backoff : Math.max(backoff, ra + 5000);
+        if (pauses > 6 || (ra !== null && now() + ms >= endsAt)) {
+          log(`  himalayas: HTTP ${e.status}${ra === null ? '' : ` (Retry-After ${st.retry_after_s} s)`} - stopping for tonight after ${st.pages} pages`);
+          return done('rate_limited');
+        }
+        log(`  himalayas: HTTP ${e.status}${ra === null ? '' : ` (Retry-After ${st.retry_after_s} s)`} - pause ${Math.round(ms / 1000)} s after ${st.pages} pages`);
+        st.paused_s += Math.round(Math.min(ms, Math.max(0, endsAt - now())) / 1000);
+        await wait(Math.min(ms, Math.max(0, endsAt - now())));
+        continue;
+      }
+      st.errors += 1;
+      failures += 1;
+      if (failures >= 5) { log(`  himalayas: ${failures} failed requests in a row (${e.message}) - stopping after ${st.pages} pages`); return done('errors'); }
+      await wait(5000 * failures);
+      continue;
+    }
+    if (!page || !Array.isArray(page.jobs)) { log('  himalayas: unexpected response shape - stopping'); return done('schema_change'); }
+    pauses = 0;
+    failures = 0;
+    st.pages += 1;
+    st.listed += page.jobs.length;
+    if (Number.isFinite(Number(page.totalCount))) st.total = Number(page.totalCount);
+    const fetchedAt = new Date(now()).toISOString();
+    const jobs = [];
+    for (const raw of page.jobs) {
+      let job = null;
+      try { job = himalayasJob(raw, { now: now() }); } catch { job = null; } // one malformed job never sinks the page
+      if (job) jobs.push({ ...job, source_url: HIMALAYAS_API, fetched_at: fetchedAt }); else st.skipped += 1;
+    }
+    await writer.addAggregated('himalayas', jobs);
+    st.jobs += jobs.length;
+    if (st.pages % 250 === 0) log(`  himalayas: ${st.pages} pages, ${st.jobs} jobs${st.total ? ` of ${st.total}` : ''}, ${Math.round((now() - t0) / 1000)}s`);
+    const next = page.nextCursor || null;
+    if (!next || !page.jobs.length) { st.complete = true; return done('end'); }
+    if (cursors.has(next)) return done('cursor_loop');
+    cursors.add(next);
+    cursor = next;
+  }
 }
 
 /** Rotate a list by the day of the year, so a budget cut skips different items on different days. */
@@ -321,22 +412,51 @@ function planHosted(ats, list, state, live, { refreshDays, carryDays, now = Date
 
 /** Read a --emit-boards file -> { ok, reason, end, items }. Never throws (a bad file means: fetch as usual). */
 export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now = Date.now() } = {}) {
-  let text;
-  try { text = gunzipSync(await readFile(path)).toString('utf8'); } catch (e) { return { ok: false, reason: `unreadable: ${e.message}`.slice(0, 200), items: [] }; }
-  const lines = text.split('\n').filter(Boolean);
+  // Read line by line: the whole file as one string fails above ~512 MB of text (Node's string limit), which the
+  // Workday + Workable file passed on 2026-12-04 (747 MB): that build fell back to fetching Workday itself (3,000 jobs).
   let end = null;
   const items = [];
-  for (const l of lines) {
-    let o;
-    try { o = JSON.parse(l); } catch { return { ok: false, reason: 'corrupt line', items: [] }; }
-    if (o._end) { end = o; break; }
-    if (o?.board?.ats && o.board.token && Array.isArray(o.jobs)) items.push(o);
+  const input = createReadStream(path);
+  const gunzip = createGunzip();
+  try {
+    const failed = new Promise((_, reject) => { input.once('error', reject); gunzip.once('error', reject); });
+    failed.catch(() => {});
+    const read = (async () => {
+      for await (const l of createInterface({ input: input.pipe(gunzip), crlfDelay: Infinity })) {
+        if (!l) continue;
+        let o;
+        try { o = JSON.parse(l); } catch { return 'corrupt line'; }
+        if (o._end) { end = o; break; }
+        if (o?.board?.ats && o.board.token && Array.isArray(o.jobs)) items.push(o);
+      }
+      return null;
+    })();
+    const bad = await Promise.race([read, failed]);
+    if (bad) return { ok: false, reason: bad, items: [] };
+  } catch (e) {
+    if (!end) return { ok: false, reason: `unreadable: ${e.message}`.slice(0, 200), items: [] };
+  } finally {
+    input.destroy();
+    gunzip.destroy();
   }
   if (!end) return { ok: false, reason: 'incomplete (no _end line)', items: [] };
-  const ageH = (now - Date.parse(end.built_at)) / 3600000;
-  if (!(ageH <= maxAgeH)) return { ok: false, reason: `stale: built ${end.built_at} (${ageH.toFixed(1)} h > ${maxAgeH} h)`, end, items: [] };
-  if (items.length < minBoards) return { ok: false, reason: `too few boards: ${items.length} < ${minBoards}`, end, items: [] };
-  return { ok: true, reason: null, end, items };
+  // Age and minBoards apply per ATS (the file may hold several, e.g. Workday + Workable read on the Mac, each with its
+  // own read time in built_at_by_ats): a stale or too-small ATS is left out (the build fetches it itself, as usual)
+  // and the others are still used.
+  const ageOf = (a) => (now - Date.parse(end.built_at_by_ats?.[a] || end.built_at)) / 3600000;
+  const perAts = {};
+  for (const it of items) perAts[it.board.ats] = (perAts[it.board.ats] || 0) + 1;
+  const stale = Object.keys(perAts).filter((a) => !(ageOf(a) <= maxAgeH));
+  if (!items.length ? !(ageOf(null) <= maxAgeH) : stale.length === Object.keys(perAts).length) {
+    const a = stale[0] ?? null;
+    return { ok: false, reason: `stale: built ${end.built_at_by_ats?.[a] || end.built_at} (${ageOf(a).toFixed(1)} h > ${maxAgeH} h)`, end, items: [] };
+  }
+  const dropped = Object.fromEntries(Object.entries(perAts).filter(([a, n]) => n < minBoards || stale.includes(a)));
+  if (!items.length || Object.keys(dropped).length === Object.keys(perAts).length) {
+    return { ok: false, reason: `too few boards: ${items.length} < ${minBoards}`, end, items: [], dropped };
+  }
+  const kept = Object.keys(dropped).length ? items.filter((it) => !(it.board.ats in dropped)) : items;
+  return { ok: true, reason: null, end, items: kept, dropped };
 }
 
 async function main() {
@@ -373,6 +493,7 @@ async function main() {
     if (fromFile.ok) {
       boards = boards.filter((b) => !fromFile.ats.includes(b.ats));
       console.error(`boards from ${args['boards-from']}: ${fromFile.items.length} boards (${fromFile.ats.join(', ')}, built ${fromFile.end.built_at}) - not fetched tonight`);
+      for (const [a, n] of Object.entries(fromFile.dropped || {})) console.error(`boards from ${args['boards-from']}: ${a} left out (${n} boards; too few or older than ${Number(args['boards-from-max-age-h']) || 36} h) - fetched as usual`);
     } else {
       console.error(`boards from ${args['boards-from']} NOT used (${fromFile.reason}) - fetching as usual`);
     }
@@ -466,7 +587,17 @@ async function main() {
   let addLock = Promise.resolve();
   let done = 0;
 
-  await Promise.all([...queues.entries()].map(async ([ats, queued]) => {
+  // Himalayas: one more parallel reader with its own budget (and the overall --fetch-budget-min).
+  let himalayas = null;
+  const himalayasRead = args.himalayas && !skip.has('himalayas') ? (async () => {
+    const budget = Math.min(Number(args['himalayas-budget-min']) || 120, fetchBudgetMin || Infinity);
+    himalayas = await readHimalayas(writer, { endsAt: t0 + budget * 60000, gapMs: Number(args['himalayas-gap-ms']) || 1000,
+      maxPages: Number(args['himalayas-max-pages']) || 0, getJson: args.transport === 'curl' ? curlJson : fetchJson });
+    await writer.addAggregated('himalayas', [], { complete: himalayas.complete, pages: himalayas.pages, listed_total: himalayas.total, stop_reason: himalayas.stop_reason });
+    console.error(`  himalayas: ${himalayas.jobs} jobs from ${himalayas.pages} pages in ${himalayas.seconds}s (${himalayas.stop_reason})`);
+  })() : null;
+
+  await Promise.all([himalayasRead, ...[...queues.entries()].map(async ([ats, queued]) => {
     const list = HOSTED_ATS.has(ats) ? await prepareHosted(ats, queued) : queued;
     const pol = POLICY[ats] || { workers: 2, gapMs: 500 };
     const wait = pacer(pol.gapMs);
@@ -679,7 +810,7 @@ async function main() {
       }
     }));
     queueDone(ats); // incl. pass 2
-  }));
+  })]);
 
   // Unchanged JazzHR boards (same live jobs in tonight's sitemaps, read < --jazzhr-refresh-days ago).
   const hostedReport = {};
@@ -718,7 +849,11 @@ async function main() {
     queue_minutes: stats.queue_minutes || {}, // when each platform's queue finished (minutes after start): finds the slow one
     by_ats: stats.by_ats,
     hosted: hostedReport,
-    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null,
+    // Himalayas read (requests, stop reason) + what the index kept of it (duplicates of employer boards left out).
+    himalayas: himalayas ? { ...himalayas, ...Object.fromEntries(Object.entries(manifest.agg?.himalayas || {})
+      .filter(([k]) => ['jobs', 'duplicates_within_source', 'duplicates_of_employer_boards', 'with_description', 'bytes'].includes(k))),
+    shards: manifest.agg?.himalayas?.shards?.length ?? 0, desc_files: manifest.agg?.himalayas?.desc?.length ?? 0 } : null,
+    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null, dropped_ats: fromFile.dropped || {},
       ats: fromFile.ats, boards: fromFile.end?.boards ?? null, jobs: fromFile.end?.jobs ?? null } : null,
     jobs_before_dedupe: manifest.jobs_before_dedupe,
     jobs: manifest.jobs,

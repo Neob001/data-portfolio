@@ -5,8 +5,11 @@
 # request from the owner's Mac gets 200, so the cloud build lost ~4,000 Workday sites (~350k jobs). This script runs the
 # SAME build_index.mjs code (robots.txt rule R1 per host, same pacing and 429 backoff, newest 500 jobs per site) with
 # --ats workday --emit-boards, and force-pushes the file to the data-only branch `workday-data`. The nightly workflow
-# reads that branch and adds those boards with --boards-from (file must be complete, <= 72 h old, >= 500 boards;
-# otherwise it fetches Workday itself, as before).
+# reads that branch and adds those boards with --boards-from (file must be complete, <= 168 h old, >= 500 boards per
+# platform; otherwise it fetches that platform itself, as before).
+# Since 2026-12-02 the same run also reads Workable (owner OK 2026-12-02): from 2026-11-30 Workable rate-limits the cloud
+# build (~400 of ~1,800 boards per night) while the Mac reads it without a 429. Same code, 1 board at a time, 3 s apart.
+# LOCAL_ATS=workday reads Workday only.
 #
 #   scripts/jobs_index/workday_local.sh            # full run (~1.5-2.5 h), then push
 #   scripts/jobs_index/workday_local.sh --no-push  # run only (tests)
@@ -16,7 +19,7 @@
 #
 # Zero-token. Needs node >= 22, git, the deploy key ~/.ssh/data_portfolio_deploy. Never touches the repo's working tree:
 # the code comes from a detached worktree of origin/main, the data commit is made in a separate bare repo.
-# Last line of output: "WORKDAY_LOCAL OK <boards> boards / <jobs> jobs ..." or "WORKDAY_LOCAL FAIL <reason>".
+# Last line of output: "WORKDAY_LOCAL OK <boards> boards / <jobs> jobs, fresh <ATSs>, kept <ATSs> ..." or "WORKDAY_LOCAL FAIL <reason>".
 set -u
 setopt pipefail
 unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy ALL_PROXY all_proxy
@@ -27,6 +30,7 @@ export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/data_portfolio_deploy -o BatchMode=yes
 PUSH=1; IF_DUE=0
 for a in "$@"; do case $a in --no-push) PUSH=0;; --if-due) IF_DUE=1;; *) print -r -- "WORKDAY_LOCAL FAIL unknown option $a"; exit 2;; esac; done
 MIN_BOARDS=${WORKDAY_MIN_BOARDS:-500}
+LOCAL_ATS=${LOCAL_ATS:-workday,workable}
 fail() { print -r -- "WORKDAY_LOCAL FAIL $*"; exit 1; }
 
 mkdir -p "$WORK" || fail "cannot create $WORK"
@@ -64,33 +68,37 @@ rm -rf "$WORK/index" "$OUT.tmp"
 LIMIT_ARGS=()
 [[ -n "${WORKDAY_LIMIT:-}" ]] && LIMIT_ARGS=(--limit "$WORKDAY_LIMIT")
 T0=$SECONDS
-node --max-old-space-size=4096 "$WORK/src/scripts/jobs_index/build_index.mjs" --ats workday \
+# --fetch-budget-min 170: no new board after 170 min on any platform (Workable needs ~95 min, Workday has its own 150).
+node --max-old-space-size=4096 "$WORK/src/scripts/jobs_index/build_index.mjs" --ats "$LOCAL_ATS" --fetch-budget-min "${LOCAL_FETCH_BUDGET_MIN:-170}" \
   --boards "$WORK/src/scripts/jobs_index/boards.json" "${LIMIT_ARGS[@]}" \
   --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min "${WORKDAY_BUDGET_MIN:-150}" \
   --codec gz --no-tech --out "$WORK/index" --emit-boards "$OUT.tmp" > /dev/null 2> "$WORK/last_run.log" \
   || fail "build_index.mjs exited $? (see $WORK/last_run.log)"
 MINS=$(( (SECONDS - T0) / 60 ))
 
-# 3. Sanity: complete file with enough boards.
-END=$(gunzip -c "$OUT.tmp" | tail -1)
-[[ "$END" == *'"_end":true'* ]] || fail "emitted file has no _end line"
-read BOARDS JOBS RL <<< "$(print -r -- "$END" | python3 -c 'import json,sys; e=json.load(sys.stdin); w=e["by_ats"].get("workday",{}); print(e["boards"], e["jobs"], w.get("rate_limited",0))')"
-MIN_REQ=$MIN_BOARDS; [[ -n "${WORKDAY_LIMIT:-}" ]] && MIN_REQ=1
-(( BOARDS >= MIN_REQ )) || fail "only $BOARDS boards read (< $MIN_REQ); not pushed (rate-limited: $RL)"
-# Shrink guard: a run that reads far fewer boards than the last pushed one (Workday's weekly maintenance, Friday
-# ~23:00-03:00 Pacific, answers ERR_TENANT_OUTAGE / an HTML page for robots.txt, which rule R1 skips) must not replace
-# a still-usable file. Only while that file is < 72 h old (the build ignores older ones anyway, so then push).
-LAST="$WORK/last_pushed"   # "<boards> <epoch seconds>" of the last push
+# 3. Per platform: use the fresh part when it is complete and large enough (Workday also must not shrink below
+# SHRINK_PCT of the last pushed Workday count: Workday's weekly maintenance, Friday ~23:00-03:00 Pacific, answers
+# ERR_TENANT_OUTAGE / an HTML page for robots.txt, which rule R1 skips); otherwise keep that platform's part of the
+# last pushed file while it is <= MAX_AGE_H old (7 days, owner OK 2026-12-03; the build checks the age per platform). Nothing fresh -> nothing pushed.
+LAST="$WORK/last_pushed"   # "<Workday boards> <epoch seconds>" of the last push with a fresh Workday part
 SHRINK_PCT=${WORKDAY_SHRINK_PCT:-60}
-if (( PUSH )) && [[ -z "${WORKDAY_LIMIT:-}" && -z "${WORKDAY_FORCE_PUSH:-}" && -r "$LAST" ]]; then
+MIN_REQ=$MIN_BOARDS; [[ -n "${WORKDAY_LIMIT:-}" ]] && MIN_REQ=1
+MAX_AGE_H=${BOARDS_MAX_AGE_H:-168}
+LAST_WD=0
+if [[ -z "${WORKDAY_LIMIT:-}" && -z "${WORKDAY_FORCE_PUSH:-}" && -r "$LAST" ]]; then
   read LAST_BOARDS LAST_TS < "$LAST"
-  if (( ${LAST_BOARDS:-0} > 0 && $(date +%s) - ${LAST_TS:-0} < 72 * 3600 && BOARDS * 100 < LAST_BOARDS * SHRINK_PCT )); then
-    fail "only $BOARDS boards read vs $LAST_BOARDS on the last push (< ${SHRINK_PCT}%; Workday maintenance or outage?); previous file kept, not pushed (WORKDAY_FORCE_PUSH=1 overrides)"
-  fi
+  (( $(date +%s) - ${LAST_TS:-0} < MAX_AGE_H * 3600 )) && LAST_WD=${LAST_BOARDS:-0}
 fi
-mv -f "$OUT.tmp" "$OUT"
+OLD_ARG=(); [[ -r "$OUT" && -z "${WORKDAY_LIMIT:-}" ]] && OLD_ARG=(--old "$OUT")
+MERGE=$(python3 "$WORK/src/scripts/jobs_index/merge_boards_file.py" --new "$OUT.tmp" "${OLD_ARG[@]}" --out "$OUT.merged" \
+  --min-boards "$MIN_REQ" --max-old-age-h "$MAX_AGE_H" --last-workday "$LAST_WD" --shrink-pct "$SHRINK_PCT"); RC=$?
+rm -f "$OUT.tmp"
+(( RC == 2 )) && fail "emitted file incomplete ($MERGE)"
+(( RC == 0 )) || fail "no platform read enough boards; previous file kept, not pushed ($MERGE)"
+read BOARDS JOBS FRESH KEPT WD_FRESH WD_BOARDS RL <<< "$(print -r -- "$MERGE" | python3 -c 'import json,sys; m=json.load(sys.stdin); print(m["boards"], m["jobs"], ",".join(m["fresh"]) or "-", ",".join(m["kept"]) or "-", int("workday" in m["fresh"]), m["new_by_ats"].get("workday",0), json.dumps(m["new_rate_limited"],separators=(",",":")))')"
+mv -f "$OUT.merged" "$OUT"
 SIZE=$(( $(stat -f %z "$OUT") / 1024 / 1024 ))
-SUMMARY="$BOARDS boards / $JOBS jobs, ${SIZE} MB, ${MINS} min, rate-limited $RL, code $SRC_SHA"
+SUMMARY="$BOARDS boards / $JOBS jobs, fresh $FRESH, kept from last push $KEPT, ${SIZE} MB, ${MINS} min, rate-limited $RL, code $SRC_SHA"
 
 # 4. Push to the data-only branch (orphan, one commit, force) from a separate bare repo.
 if (( PUSH )); then
@@ -103,7 +111,7 @@ if (( PUSH )); then
   TREE=$(printf '100644 blob %s\tworkday_boards.jsonl.gz\n' "$BLOB" | "${D[@]}" mktree) || fail "mktree"
   COMMIT=$("${D[@]}" commit-tree "$TREE" -m "workday boards $(date -u +%Y-%m-%dT%H:%M:%SZ): $SUMMARY") || fail "commit-tree"
   "${D[@]}" push -q --force origin "${COMMIT}:refs/heads/workday-data" || fail "git push workday-data"
-  print -r -- "$BOARDS $(date +%s)" > "$LAST"
+  (( WD_FRESH )) && print -r -- "$WD_BOARDS $(date +%s)" > "$LAST"   # the shrink guard compares fresh Workday reads
   "${D[@]}" prune --expire=now >/dev/null 2>&1   # only this script writes to data.git
   print -r -- "WORKDAY_LOCAL OK $SUMMARY, pushed workday-data ${COMMIT:0:7}"
 else
