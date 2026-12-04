@@ -48,8 +48,9 @@
 // shards (no request to Himalayas at Actor run time). A read cut short (budget, rate limit) keeps the newest jobs read.
 // Zero-token, deterministic. Needs node >= 22; imports only node builtins and the Actor's src/.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
-import { gzipSync, gunzipSync, createGzip } from 'node:zlib';
-import { createWriteStream } from 'node:fs';
+import { gzipSync, gunzipSync, createGzip, createGunzip } from 'node:zlib';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -400,16 +401,32 @@ function planHosted(ats, list, state, live, { refreshDays, carryDays, now = Date
 
 /** Read a --emit-boards file -> { ok, reason, end, items }. Never throws (a bad file means: fetch as usual). */
 export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now = Date.now() } = {}) {
-  let text;
-  try { text = gunzipSync(await readFile(path)).toString('utf8'); } catch (e) { return { ok: false, reason: `unreadable: ${e.message}`.slice(0, 200), items: [] }; }
-  const lines = text.split('\n').filter(Boolean);
+  // Read line by line: the whole file as one string fails above ~512 MB of text (Node's string limit), which the
+  // Workday + Workable file passed on 2026-12-04 (747 MB): that build fell back to fetching Workday itself (3,000 jobs).
   let end = null;
   const items = [];
-  for (const l of lines) {
-    let o;
-    try { o = JSON.parse(l); } catch { return { ok: false, reason: 'corrupt line', items: [] }; }
-    if (o._end) { end = o; break; }
-    if (o?.board?.ats && o.board.token && Array.isArray(o.jobs)) items.push(o);
+  const input = createReadStream(path);
+  const gunzip = createGunzip();
+  try {
+    const failed = new Promise((_, reject) => { input.once('error', reject); gunzip.once('error', reject); });
+    failed.catch(() => {});
+    const read = (async () => {
+      for await (const l of createInterface({ input: input.pipe(gunzip), crlfDelay: Infinity })) {
+        if (!l) continue;
+        let o;
+        try { o = JSON.parse(l); } catch { return 'corrupt line'; }
+        if (o._end) { end = o; break; }
+        if (o?.board?.ats && o.board.token && Array.isArray(o.jobs)) items.push(o);
+      }
+      return null;
+    })();
+    const bad = await Promise.race([read, failed]);
+    if (bad) return { ok: false, reason: bad, items: [] };
+  } catch (e) {
+    if (!end) return { ok: false, reason: `unreadable: ${e.message}`.slice(0, 200), items: [] };
+  } finally {
+    input.destroy();
+    gunzip.destroy();
   }
   if (!end) return { ok: false, reason: 'incomplete (no _end line)', items: [] };
   // Age and minBoards apply per ATS (the file may hold several, e.g. Workday + Workable read on the Mac, each with its
