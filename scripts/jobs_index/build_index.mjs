@@ -213,10 +213,10 @@ async function getText(url, { accept = null, meta = false, retries = 2, timeoutM
  * Read the Himalayas jobs API page by page into writer.addAggregated('himalayas', ...). Never throws: a failure ends
  * the read and what was read so far stays. -> stats for the build report.
  * Stops: end of the list (complete), time budget, --himalayas-max-pages, robots.txt not allowing /jobs/api, a 429
- * with a long Retry-After or 6 pauses in a row, 5 failed requests in a row, or a cursor that repeats.
+ * whose Retry-After ends after the time budget or 6 pauses in a row, 5 failed requests in a row, or a cursor that repeats.
  */
 export async function readHimalayas(writer, { endsAt, gapMs = 1000, maxPages = 0, getJson = fetchJson, getRobots = getText, log = console.error, now = () => Date.now(), wait = sleep } = {}) {
-  const st = { pages: 0, listed: 0, jobs: 0, skipped: 0, total: null, complete: false, stop_reason: null, rate_limited: 0, errors: 0, seconds: 0 };
+  const st = { pages: 0, listed: 0, jobs: 0, skipped: 0, total: null, complete: false, stop_reason: null, rate_limited: 0, retry_after_s: null, paused_s: 0, errors: 0, seconds: 0 };
   const t0 = now();
   const done = (why) => { st.stop_reason = why; st.seconds = Math.round((now() - t0) / 1000); return st; };
   // robots.txt rule R1: read first (2xx), and it must allow the API path.
@@ -242,9 +242,20 @@ export async function readHimalayas(writer, { endsAt, gapMs = 1000, maxPages = 0
       if (e.status === 429 || e.status === 403) {
         st.rate_limited += 1;
         pauses += 1;
-        if (e.retryAfterMs > RATE_LIMIT.stopRetryAfterMs || pauses > 6) { log(`  himalayas: HTTP ${e.status} - stopping for tonight after ${st.pages} pages`); return done('rate_limited'); }
-        const ms = Math.min(RATE_LIMIT.maxCooldownMs, RATE_LIMIT.firstCooldownMs * 2 ** (pauses - 1));
-        log(`  himalayas: HTTP ${e.status} - pause ${Math.round(ms / 1000)} s`);
+        // Retry-After is the API saying when to come back (set on the error only when it is longer than a minute).
+        // One that ends inside tonight's time budget is waited out, then the same page is asked for again; a longer
+        // one ends the read. The value goes into the build report (retry_after_s): build #87 of 2026-12-04 stopped
+        // after 2,187 requests and did not record how long the API asked us to wait.
+        const ra = Number.isFinite(e.retryAfterMs) ? e.retryAfterMs : null;
+        if (ra !== null) st.retry_after_s = Math.round(ra / 1000);
+        const backoff = Math.min(RATE_LIMIT.maxCooldownMs, RATE_LIMIT.firstCooldownMs * 2 ** (pauses - 1));
+        const ms = ra === null ? backoff : Math.max(backoff, ra + 5000);
+        if (pauses > 6 || (ra !== null && now() + ms >= endsAt)) {
+          log(`  himalayas: HTTP ${e.status}${ra === null ? '' : ` (Retry-After ${st.retry_after_s} s)`} - stopping for tonight after ${st.pages} pages`);
+          return done('rate_limited');
+        }
+        log(`  himalayas: HTTP ${e.status}${ra === null ? '' : ` (Retry-After ${st.retry_after_s} s)`} - pause ${Math.round(ms / 1000)} s after ${st.pages} pages`);
+        st.paused_s += Math.round(Math.min(ms, Math.max(0, endsAt - now())) / 1000);
         await wait(Math.min(ms, Math.max(0, endsAt - now())));
         continue;
       }
