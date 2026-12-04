@@ -13,9 +13,9 @@ import { createDeadline } from '../lib/deadline.js';
 import {
   parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseWorkdayDetail, workdayDetailUrl,
   boardHost, robotsPathsFor, personioEnglishUrl, teamtailorPageUrl, ROBOTS_CHECKED_ATS, jobPathsFor, parseJobPage,
-  mergeJobDetail,
+  mergeJobDetail, AGGREGATOR_SOURCES,
 } from './transform.js';
-import { selectShards, shardsForCompanies, INDEX_FORMAT, defaultApplyUrl } from './index_format.js';
+import { selectShards, shardsForCompanies, INDEX_FORMAT, defaultApplyUrl, withAggregators } from './index_format.js';
 import { clean, snippetOf, normKey } from './text.js';
 import { robotsVerdict } from './robots.js';
 import { enrichRow } from './enrich.js';
@@ -132,7 +132,8 @@ export function toOutput(job, includeDescription) {
  */
 export function expandIndexRecord(rec, boards, builtAt = null) {
   const token = String(rec.company_board).toLowerCase();
-  const b = boards[`${rec.ats}:${token}`] || boards[`${rec.ats}:eu:${token}`] || {};
+  // Aggregator shards have one header entry for the whole source ("<source>:*").
+  const b = boards[`${rec.ats}:${token}`] || boards[`${rec.ats}:eu:${token}`] || boards[`${rec.ats}:*`] || {};
   const board = { ats: rec.ats, token: b.t || rec.company_board, ...(b.r ? { region: b.r } : {}) };
   return {
     ...rec,
@@ -642,6 +643,8 @@ export async function scanShard(index, shard, begin, { attempts = 3, log = () =>
  *               streamShardLines?, fallbackBoards?, now?, topK?, deadline?, robotsCache?, maxJobsPerBoard? }
  *   maxJobsPerBoard: live mode reads at most this many jobs of a paged board (Workday, Teamtailor) instead of
  *   the platform default (a caller that needs only N jobs per company does not page through 2,000).
+ *   aggregators: aggregator sources (transform.js AGGREGATOR_SOURCES) this Actor also searches, e.g. ['himalayas'];
+ *   default none, so the index's aggregator part is invisible to an Actor that does not ask for it.
  */
 export async function runFeed(opts, deps) {
   const log = deps.log || (() => {});
@@ -660,7 +663,7 @@ export async function runFeed(opts, deps) {
     ranking: ranked ? 'relevance' : 'newest',
     boards_requested: 0, boards_ok: 0, boards_failed: 0, boards_truncated: 0, failed_boards: [], shards_total: 0, shards_read: 0, shards_failed: 0,
     ranking_passes: 0, index_scan_ms: 0, delivery_ms: 0, description_boards_fetched: 0, description_boards_failed: 0, descriptions_unavailable: 0,
-    description_jobs_fetched: 0, description_jobs_failed: 0,
+    description_jobs_fetched: 0, description_jobs_failed: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
     index_built_at: null, index_jobs: null, used_fallback: false, fallback_reason: null, bad_refs: opts.badRefs || [],
   };
   const delivered = new Set();
@@ -770,8 +773,41 @@ export async function runFeed(opts, deps) {
   }
   const rawFetchTextPaced = async (url) => bodyOf(await fetchText(url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs }));
   const needsJobPage = (job) => job.ats === 'jazzhr' && opts.includeDescription && !job.description_text;
+  // ---- Aggregator sources: no employer board to re-read. Their descriptions are in the index, in blocks next to the
+  // shards (manifest.agg[source].desc[job.d]); a batch reads each block it needs once and keeps only its own jobs.
+  const AGG = new Set(AGGREGATOR_SOURCES);
+  let aggIndex = null; // set once the index is open (search mode)
+  const needsBlock = (job) => opts.includeDescription && AGG.has(job.ats) && !job.description_text;
+  async function blockDescriptions(jobs) {
+    const want = new Map(); // file -> Set(job_id)
+    for (const job of jobs) {
+      const file = aggIndex?.manifest.agg?.[job.ats]?.desc?.[job.d];
+      if (file) (want.get(file) || want.set(file, new Set()).get(file)).add(job.job_id);
+    }
+    const found = new Map();
+    await mapLimit([...want], SHARD_CONCURRENCY, async ([file, ids]) => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const got = new Map();
+        try {
+          for await (const line of aggIndex.stream(aggIndex.base, file)) {
+            const sep = line.indexOf('"', 2); // ["<job_id>", ...: test the id before parsing a whole description
+            if (!ids.has(line.slice(2, sep))) continue;
+            const [id, text] = JSON.parse(line);
+            got.set(id, text);
+            if (got.size === ids.size) break;
+          }
+          for (const [id, text] of got) found.set(id, text);
+          summary.description_blocks_fetched += 1;
+          return;
+        } catch (e) {
+          if (attempt) { summary.description_blocks_failed += 1; log(`Description block ${file} failed: ${e.message}`); }
+        }
+      }
+    });
+    return found;
+  }
   // Index records need their board re-read for descriptions; live-mode records already carry them.
-  const needsBoard = (job) => opts.includeDescription && job._board && job.ats !== 'workday' && job.ats !== 'jazzhr';
+  const needsBoard = (job) => opts.includeDescription && job._board && job.ats !== 'workday' && job.ats !== 'jazzhr' && !AGG.has(job.ats);
 
   /**
    * Deliver matches in the given order, fetching descriptions only for jobs about to be delivered
@@ -791,14 +827,18 @@ export async function runFeed(opts, deps) {
       }
       if (!batch.length) break;
       const boards = [...new Map(batch.filter(needsBoard).map((j) => [boardKey(j._board), j._board])).values()];
-      await Promise.all([
+      const blockJobs = batch.filter(needsBlock);
+      const [blockText] = await Promise.all([
+        blockJobs.length ? blockDescriptions(blockJobs) : null,
         mapLimit(boards, 8, (b) => liveBoard(b)),
         mapLimit(batch.filter(needsWorkdayDetail), WORKDAY.detailConcurrency, (j) => liveWorkdayJob(j)),
         mapLimit(batch.filter(needsJobPage), WORKDAY.detailConcurrency, (j) => liveJobPage(j)),
       ]);
       for (const job of batch) {
         if (stopped) break;
-        if (needsBoard(job)) {
+        if (blockText && needsBlock(job)) {
+          job.description_text = blockText.get(job.job_id) || null;
+        } else if (needsBoard(job)) {
           const live = await liveBoard(job._board);
           if (live && !live.has(job.job_id)) { summary.skipped_closed += 1; continue; } // closed since the index build
           job.description_text = live ? live.get(job.job_id) || null : null;
@@ -822,7 +862,7 @@ export async function runFeed(opts, deps) {
           if (d === 'closed') { summary.skipped_closed += 1; continue; }
           ready = mergeJobDetail(job, d);
         }
-        const { kw, _board, ...out } = ready;
+        const { kw, _board, d, ...out } = ready;
         await emit(out);
       }
     }
@@ -901,15 +941,17 @@ export async function runFeed(opts, deps) {
   } catch (e) {
     return runFallback(`Jobs index unreachable (${e.message})`, 'index_unreachable');
   }
+  // Employer-board shards plus the aggregator sources this Actor opted into (deps.aggregators; default none).
+  const manifest = withAggregators(index.manifest, deps.aggregators);
+  aggIndex = index;
   // A platform the index does not hold yet (a newly added source before its first nightly build).
-  if (opts.ats.length && !index.manifest.shards.some((s) => opts.ats.includes(s.ats))) {
+  if (opts.ats.length && !manifest.shards.some((s) => opts.ats.includes(s.ats))) {
     const own = fallbackBoards().filter((b) => opts.ats.includes(b.ats));
     if (own.length) {
       summary.index_built_at = index.manifest.built_at;
       return runFallback(`The jobs index (built ${index.manifest.built_at}) has no ${opts.ats.join('/')} jobs yet`, 'platform_not_indexed');
     }
   }
-  const { manifest } = index;
   summary.index_built_at = manifest.built_at;
   summary.index_jobs = manifest.jobs;
 
@@ -917,6 +959,8 @@ export async function runFeed(opts, deps) {
   if (opts.companies.length) {
     const { allow, matched } = shardsForCompanies(await readDirectory(index), opts.companies);
     shardAllow = allow;
+    // Aggregator shards are not in the directory: all of them are scanned (the company filter runs on each job).
+    for (let i = index.manifest.shards.length; i < manifest.shards.length; i += 1) shardAllow.add(i);
     log(`companies filter matched ${matched.length} boards in the index${matched.length ? '' : ' - add the company board URL in live mode (companyUrls) if it is not indexed yet'}.`);
   }
   const order = selectShards(manifest, opts, { since: tracker?.since ?? null, now: nowMs, shardAllow });

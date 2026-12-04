@@ -11,6 +11,13 @@
 // apply_url (when it follows the ATS default), source_url (ATS API URL of the board), fetched_at
 // (per board), duplicate_sources (when empty).
 //
+// Aggregator sources (job boards read through their own API, transform.js AGGREGATOR_SOURCES) are NOT in `shards` or
+// the directory. They have their own part of the manifest, so an Actor built before a source existed never sees its rows:
+//   manifest.agg = { "<source>": { jobs, fetched_at, complete, shards: [same shape as above], desc: [file, ...] } }
+//   shard header: {"_boards": {"<source>:*": {"f": fetched_at}}}; each slim record has "d": index into `desc`
+//   desc file (brotli / gzip JSON lines): ["<job_id>", "<description_text>"], 4,000 jobs per file, newest first.
+// An Actor that opts in (runFeed deps.aggregators) reads them through withAggregators().
+//
 // A shard holds one ATS and one posted-date band, so the Actor can skip whole shards for the
 // `ats`, `postedWithinDays`, `sinceLastRun` and `companies` filters.
 import { companyMatches } from './filters.js';
@@ -53,6 +60,23 @@ export function bandWindow(band, builtAtMs) {
     posted_from: hi === Infinity ? null : day(builtAtMs - hi * 86400000),
     posted_to: band === 0 ? day(builtAtMs + 86400000) : day(builtAtMs - lo * 86400000),
   };
+}
+
+/**
+ * manifest + the aggregator sources an Actor opted into -> the same manifest with those sources' shards appended to
+ * `shards` (marked agg: source) and their jobs added to `jobs`. Indices of the employer-board shards do not change, so
+ * directory.json.gz still points at the right ones.
+ */
+export function withAggregators(manifest, sources = []) {
+  const extra = [];
+  let jobs = 0;
+  for (const source of sources || []) {
+    const a = manifest.agg?.[source];
+    if (!a || !Array.isArray(a.shards)) continue;
+    jobs += a.jobs || 0;
+    for (const sh of a.shards) extra.push({ ...sh, agg: source });
+  }
+  return extra.length ? { ...manifest, shards: [...manifest.shards, ...extra], jobs: (manifest.jobs || 0) + jobs } : manifest;
 }
 
 /**

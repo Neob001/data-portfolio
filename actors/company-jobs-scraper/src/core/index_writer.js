@@ -3,12 +3,12 @@
 // Memory stays bounded: every slim record is streamed to a temp file first; only a small dedupe
 // map (key -> winner id) is held for the whole corpus, and one (ATS, date band) group at a time.
 import { createWriteStream, createReadStream } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { gzipSync, brotliCompressSync, constants as Z } from 'node:zlib';
 import { join } from 'node:path';
-import { dedupeKey, dedupeLite, preferLite, boardKey } from './transform.js';
-import { factorBoardKeywords } from './keywords.js';
+import { dedupeKey, dedupeLite, preferLite, boardKey, companyTitleKey, AGGREGATOR_SOURCES } from './transform.js';
+import { factorBoardKeywords, jobKeywordTokens, KW_MAX_CHARS } from './keywords.js';
 import { ageBand, bandWindow, AGE_BANDS, INDEX_FORMAT, SLIM_FIELDS, defaultApplyUrl } from './index_format.js';
 import { detectTechIds, selfTechIds, boilerplateParagraphs, stripBoilerplate, TECHNOLOGIES, TECH_DICTIONARY_VERSION } from './tech.js';
 
@@ -16,18 +16,33 @@ export const TECH_ASSET_FILE = 'companies_tech.json.gz'; // read by technographi
 export const TECH_SAMPLES_PER_TECH = 3;
 
 export const SHARD_MAX_BYTES = 5 * 1024 * 1024; // hard cap per compressed shard
+// Aggregator sources (manifest.agg): full descriptions are stored next to their shards, in blocks of this many jobs
+// (newest first), because no employer board can be re-read for them at run time. A slim record's `d` is its block.
+// 4,000 jobs = ~18 MB of text, ~4 MB packed: ~30 files for 120,000 jobs (each file is one release-asset upload a night).
+export const AGG_DESC_BLOCK_JOBS = 4000;
+const AGG = new Set(AGGREGATOR_SOURCES);
 const RAW_CHUNK = { br: 32 * 1024 * 1024, gz: 16 * 1024 * 1024 }; // raw JSONL per shard before compression
 
-export function compress(buf, codec) {
+export function compress(buf, codec, quality = 11) {
   if (codec === 'gz') return gzipSync(buf, { level: 9 });
   return brotliCompressSync(buf, {
     params: {
-      [Z.BROTLI_PARAM_QUALITY]: 11,
+      [Z.BROTLI_PARAM_QUALITY]: quality,
       [Z.BROTLI_PARAM_LGWIN]: 24, // 16 MB window: repeated company text across a board's postings compresses away
       [Z.BROTLI_PARAM_SIZE_HINT]: buf.length,
       [Z.BROTLI_PARAM_MODE]: Z.BROTLI_MODE_TEXT,
     },
   });
+}
+
+/** Keyword tokens -> one string of at most `max` characters (whole words). */
+function capWords(tokens, max) {
+  let s = '';
+  for (const t of tokens) {
+    if (s.length + t.length + (s ? 1 : 0) > max) break;
+    s += (s ? ' ' : '') + t;
+  }
+  return s;
 }
 
 function writeLine(stream, line) {
@@ -73,6 +88,9 @@ export class IndexWriter {
     this.tech = tech;
     this.techMs = 0; // CPU time spent detecting technologies (build report)
     this.techError = null; // set by techFailed(): detection switched off, no companies_tech asset
+    // Aggregator sources: own dedupe map, own temp files; `titles` = company+title keys of every employer-board job.
+    this.titles = new Set();
+    this.agg = new Map(); // source -> { best: Map(dedupe key -> lite), raw: stream, jobs, fetched_at, meta }
   }
 
   /** Switch technology detection off for the rest of the build and remember why (once). */
@@ -116,6 +134,7 @@ export class IndexWriter {
       const job = jobs[i];
       const key = dedupeKey(job);
       const lite = dedupeLite(job);
+      this.titles.add(companyTitleKey(job));
       const cur = this.best.get(key);
       if (!cur) {
         this.best.set(key, { lite, dups: [] });
@@ -138,6 +157,125 @@ export class IndexWriter {
       await writeLine(this.raw, JSON.stringify(x ? { bk, key, rec: slimRecord(job, jobKw[i]), x } : { bk, key, rec: slimRecord(job, jobKw[i]) }));
       this.rawJobs += 1;
     }
+  }
+
+  /**
+   * Add jobs of an aggregator source (transform.js AGGREGATOR_SOURCES), any number of calls per source: full output
+   * records with description_text. They never touch the employer-board part of the index: own dedupe (same company +
+   * title + locations within the source), and finish() leaves out every job whose company + title an employer board
+   * has. Memory: one small entry per job; records and descriptions are streamed to temp files.
+   * @param meta merged into manifest.agg[source] (e.g. { complete, pages } of the read)
+   */
+  async addAggregated(source, jobs, meta = null) {
+    if (!AGG.has(source)) throw new Error(`not an aggregator source: ${source}`);
+    let a = this.agg.get(source);
+    if (!a) {
+      a = { best: new Map(), raw: createWriteStream(join(this.tmpDir, `agg-${source}.jsonl`)), jobs: 0, fetched_at: null, meta: {} };
+      this.agg.set(source, a);
+    }
+    if (meta) Object.assign(a.meta, meta);
+    for (const job of jobs) {
+      if (job.ats !== source) continue;
+      const key = dedupeKey(job);
+      const lite = dedupeLite(job);
+      const cur = a.best.get(key);
+      a.best.set(key, cur ? preferLite(cur, lite) : lite);
+      a.fetched_at = a.fetched_at || job.fetched_at || null;
+      const kw = capWords(jobKeywordTokens(job), KW_MAX_CHARS);
+      await writeLine(a.raw, JSON.stringify({ key, tk: companyTitleKey(job), rec: slimRecord(job, kw), text: job.description_text || null }));
+      a.jobs += 1;
+    }
+  }
+
+  /**
+   * Aggregator part of finish(): -> manifest.agg ({ source: { jobs, ..., shards: [...], desc: [files] } }) or null.
+   * Shards are grouped by posted-date band like the main ones (files shards/<source>-b<band>-p<n>), one company's
+   * jobs together; descriptions go to desc/<source>-<block>.jsonl.<ext>, [job_id, text] lines, newest jobs first.
+   */
+  async finishAggregated(builtAtMs, ext) {
+    if (!this.agg.size) return null;
+    await mkdir(join(this.outDir, 'desc'), { recursive: true });
+    const out = {};
+    for (const [source, a] of [...this.agg].sort((x, y) => x[0].localeCompare(y[0]))) {
+      await endStream(a.raw);
+      const path = join(this.tmpDir, `agg-${source}.jsonl`);
+      // Pass 1: which records are kept, newest first -> description block of each.
+      const kept = [];
+      let dupSelf = 0;
+      let dupEmployer = 0;
+      const seen = new Set();
+      for await (const line of readLines(path)) {
+        const { key, tk, rec } = JSON.parse(line);
+        if (a.best.get(key)?.job_id !== rec.job_id || seen.has(rec.job_id)) { dupSelf += 1; continue; }
+        seen.add(rec.job_id);
+        if (this.titles.has(tk)) { dupEmployer += 1; continue; }
+        kept.push([rec.job_id, rec.posted_at || '']);
+      }
+      kept.sort((x, y) => y[1].localeCompare(x[1]) || x[0].localeCompare(y[0]));
+      const blockOf = new Map(kept.map(([id], i) => [id, Math.floor(i / AGG_DESC_BLOCK_JOBS)]));
+      const blocks = Math.ceil(kept.length / AGG_DESC_BLOCK_JOBS);
+      // Pass 2: slim records by band (in memory: ~1 KB per job), descriptions appended to their block's temp file.
+      const descTmp = (n) => join(this.tmpDir, `agg-${source}-d${n}.jsonl`);
+      const descStreams = Array.from({ length: blocks }, (_, n) => createWriteStream(descTmp(n)));
+      const byBand = new Map();
+      let withText = 0;
+      for await (const line of readLines(path)) {
+        const { rec, text } = JSON.parse(line);
+        const block = blockOf.get(rec.job_id);
+        if (block === undefined) continue;
+        blockOf.delete(rec.job_id); // a job_id listed twice is written once
+        if (text) { withText += 1; await writeLine(descStreams[block], JSON.stringify([rec.job_id, text])); }
+        rec.d = block;
+        const band = ageBand(rec.posted_at, builtAtMs);
+        (byBand.get(band) || byBand.set(band, []).get(band)).push({ c: rec.company_board, p: rec.posted_at || '', id: rec.job_id, line: JSON.stringify(rec) });
+      }
+      for (const s of descStreams) await endStream(s);
+      const desc = [];
+      let bytes = 0;
+      for (let n = 0; n < blocks; n += 1) {
+        const file = `desc/${source}-${String(n).padStart(4, '0')}.jsonl.${ext}`;
+        // Quality 9: a 4.5 MB block packs in ~0.15 s instead of ~4 s at 11, for 9% more bytes (measured 2026-12-04).
+        const packed = compress(await readFile(descTmp(n)), this.codec, 9);
+        await writeFile(join(this.outDir, file), packed);
+        desc.push(file);
+        bytes += packed.length;
+      }
+      const header = `${JSON.stringify({ _boards: { [`${source}:*`]: { f: a.fetched_at || this.builtAt.toISOString() } } })}\n`;
+      const shards = [];
+      for (const band of [...byBand.keys()].sort((x, y) => x - y)) {
+        const rows = byBand.get(band).sort((x, y) => x.c.localeCompare(y.c) || y.p.localeCompare(x.p) || x.id.localeCompare(y.id));
+        const win = bandWindow(band, builtAtMs);
+        let part = 0;
+        const writeChunk = async (chunk) => {
+          const body = Buffer.from(`${header}${chunk.map((r) => r.line).join('\n')}\n`);
+          const packed = compress(body, this.codec);
+          if (packed.length > SHARD_MAX_BYTES && chunk.length > 1) {
+            const mid = Math.ceil(chunk.length / 2);
+            await writeChunk(chunk.slice(0, mid));
+            await writeChunk(chunk.slice(mid));
+            return;
+          }
+          const file = `shards/${source}-b${band}-p${part}.jsonl.${ext}`;
+          await writeFile(join(this.outDir, file), packed);
+          const dates = chunk.map((r) => r.p).filter(Boolean).sort();
+          shards.push({ file, ats: source, band, part, jobs: chunk.length, bytes: packed.length, raw_bytes: body.length,
+            posted_from: win.posted_from, posted_to: win.posted_to, newest: dates[dates.length - 1] || null, oldest: dates[0] || null });
+          part += 1;
+          bytes += packed.length;
+        };
+        let chunk = [];
+        let size = 0;
+        for (const r of rows) {
+          chunk.push(r);
+          size += r.line.length + 1;
+          if (size >= RAW_CHUNK[this.codec === 'gz' ? 'gz' : 'br']) { await writeChunk(chunk); chunk = []; size = 0; }
+        }
+        if (chunk.length) await writeChunk(chunk);
+      }
+      out[source] = { ...a.meta, jobs: kept.length, jobs_read: a.jobs, duplicates_within_source: dupSelf, duplicates_of_employer_boards: dupEmployer,
+        with_description: withText, fetched_at: a.fetched_at, bytes, desc_block_jobs: AGG_DESC_BLOCK_JOBS, desc, shards };
+    }
+    return out;
   }
 
   /** Dedupe, group by (ATS, posted-date band), order by board, shard, compress, write manifest. */
@@ -263,6 +401,12 @@ export class IndexWriter {
         };
         manifest.bytes += gz.length;
       } catch (e) { this.techFailed(e); }
+    }
+    // Aggregator sources: a separate list, so Actors built before a source existed never read its rows.
+    const agg = await this.finishAggregated(builtAtMs, ext);
+    if (agg) {
+      manifest.agg = agg;
+      manifest.bytes += Object.values(agg).reduce((n, x) => n + x.bytes, 0);
     }
     if (this.techError) manifest.companies_tech_stats = { error: this.techError };
     await writeFile(join(this.outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 1)}\n`);

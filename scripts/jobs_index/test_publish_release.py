@@ -105,9 +105,61 @@ def legacy_release(shards=3):
     return assets
 
 
+def add_agg(d, shards=2, desc=3):
+    """Give a build dir an aggregator part (manifest.agg.himalayas) with its shard and description files."""
+    m = json.load(open(os.path.join(d, "manifest.json")))
+    os.makedirs(os.path.join(d, "desc"))
+    m["agg"] = {"himalayas": {"jobs": 5, "shards": [{"file": f"shards/himalayas-b0-p{i}.jsonl.br", "ats": "himalayas"} for i in range(shards)],
+                              "desc": [f"desc/himalayas-{i:04d}.jsonl.br" for i in range(desc)]}}
+    for s in m["agg"]["himalayas"]["shards"]:
+        open(os.path.join(d, s["file"]), "wb").write(b"agg-shard")
+    for f in m["agg"]["himalayas"]["desc"]:
+        open(os.path.join(d, f), "wb").write(b"agg-desc")
+    json.dump(m, open(os.path.join(d, "manifest.json"), "w"))
+    return d
+
+
 class PublishTest(unittest.TestCase):
     def live(self, gh):
         return json.loads(gh.by_name("manifest.json")["data"])
+
+    def test_rate_limited_upload_is_sent_again(self):
+        import email.message
+        import urllib.error
+        gh = pr.GitHub("o/r", "t")
+        waits, calls = [], []
+        hdr = email.message.Message()
+        hdr["Retry-After"] = "7"
+
+        def call(method, url, body=None, ctype=None):
+            calls.append(url)
+            if len(calls) <= 2:
+                raise urllib.error.HTTPError(url, 403, "rate limited", hdr if len(calls) == 1 else email.message.Message(), None)
+            return {"id": 9}
+        gh.call, gh.sleep = call, waits.append
+        self.assertEqual(gh.upload(1, "a.br", b"x", "application/octet-stream"), {"id": 9})
+        self.assertEqual((len(calls), waits), (3, [7, 60]))
+        calls.clear()
+        gh.call = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("u", 422, "exists", email.message.Message(), None))
+        with self.assertRaises(urllib.error.HTTPError):
+            gh.upload(1, "a.br", b"x", "application/octet-stream")
+
+    def test_aggregator_files_are_published_kept_one_cycle_and_then_removed(self):
+        gh = FakeGitHub(legacy_release())
+        b1 = pr.publish(gh, add_agg(build_dir("2026-12-05T03:00:00.000Z")), log=lambda *_: None)
+        live = self.live(gh)
+        agg = live["agg"]["himalayas"]
+        self.assertEqual([s["file"] for s in agg["shards"]], [f"{b1}-agg-himalayas-shard-{i}.jsonl.br" for i in range(2)])
+        self.assertEqual(agg["desc"], [f"{b1}-agg-himalayas-desc-{i}.jsonl.br" for i in range(3)])
+        self.assertTrue(set(agg["desc"]) | {s["file"] for s in agg["shards"]} <= gh.names())
+        self.assertEqual(len(live["shards"]), 3)  # the employer-board list is untouched
+        # next night without the source (flag off / read failed): the old files stay one cycle, then go
+        b2 = pr.publish(gh, build_dir("2026-12-06T03:00:00.000Z"), log=lambda *_: None)
+        self.assertNotIn("agg", self.live(gh))
+        self.assertIn(f"{b1}-agg-himalayas-desc-0.jsonl.br", gh.names())
+        pr.publish(gh, build_dir("2026-12-07T03:00:00.000Z"), log=lambda *_: None)
+        self.assertFalse(any("-agg-" in n for n in gh.names()))
+        self.assertTrue(any(n.startswith(b2) for n in gh.names()))
 
     def test_build_id(self):
         self.assertEqual(pr.build_id({"built_at": "2026-10-09T03:18:07.165Z"}), "b20261009T031807")

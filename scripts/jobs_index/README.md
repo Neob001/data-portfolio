@@ -114,6 +114,36 @@ Same robots rule as the other career sites (R1): **robots.txt of each company ho
 - **Terms (re-read 2026-11-16):** Employ's [JazzHR Terms of Service](https://www.employinc.com/jazzhr-terms-of-service/) and [Terms of Use](https://www.employinc.com/terms-of-service/) are customer agreements (Order Form / registration, "Customer's internal use"); neither mentions robots, scraping, crawling or reading published career pages, and applytojob.com pages link no other site terms. Pinpoint: no public ToS clause found (AUP bans harvesting e-mail addresses only; we redact them). Re-check Employ's legal pages before each release (sister brand Jobvite's terms do ban scraping).
 - **Nightly build:** two more parallel queues (`--jazzhr-budget-min 80`, `--pinpoint-budget-min 30`), one request in flight per host, ≤4 resp. ≤2 request starts/s per platform, two passes each. Pass 1 reads lists (robots.txt + one request per board); pass 2 reads job pages, only for jobs not read on an earlier night, at most `--jazzhr-max-details 15` / `--pinpoint-max-details 10` per board, while the budget lasts (large boards fill over several nights; a job without page data is indexed from the list, undated). State between nights: `state/hosted/<ats>.json.gz` (restored with the rest of `state/`): each board's last list and the trimmed page data. JazzHR boards whose job set in tonight's sitemaps is unchanged since their last read (read < `--jazzhr-refresh-days 7` ago) get no list request and keep their original `fetched_at`; never-read boards go first. A board not reached in pass 1 or failing transiently is carried for ≤ `--hosted-carry-days 3`, minus jobs that left the sitemaps. Delivery: JazzHR jobs get their job page (description; 404/410 = closed, not charged); Pinpoint re-reads `postings.json`.
 
+## Himalayas (added 2026-12-04, owner approval "source himalayas-api" 2026-12-03, rule 3 Tier A)
+
+A remote job board, not an employer's ATS board: `build_index.mjs --himalayas` reads its public JSON API
+(`https://himalayas.app/jobs/api?limit=20&cursor=...`, no key, newest first, ~121,000 jobs, 20 per request) with one
+request in flight, >= 1 s between request starts, robots.txt read first (rule R1), inside `--himalayas-budget-min`
+(120). Its API terms forbid passing listings to other job boards and aggregators; the owner approved it as Tier A on
+2026-12-03 knowing that (it supersedes the REJECT of 2026-11-03). What their terms ask of API users is kept: `apply_url`
+is their `applicationLink`, `job_url` is the Himalayas job page, `ats` is `himalayas`.
+
+- **Separate part of the index.** Himalayas jobs are not in `manifest.shards` or the directory. They are in
+  `manifest.agg.himalayas` (`shards`, `desc`, counts, `complete`, `stop_reason`). An Actor reads them only when its
+  `main.js` passes `aggregators: ['himalayas']` (Jobs Feed only), so no other Actor's output, schema or company counts
+  change, and an Actor built before the source existed cannot meet a row it does not know.
+- **Duplicates.** A Himalayas job is left out when any employer board in the same build has the same company and
+  title (`companyTitleKey`: location text and words like "remote" in the title are ignored). Measured 2026-12-04 on the
+  2,934 newest jobs against the Greenhouse, Lever, Ashby, JazzHR and Personio parts of the index: 8.1% left out.
+- **Descriptions.** Employer-board descriptions are fetched live at run time; there is nothing to re-read for a
+  Himalayas job without calling Himalayas from every customer run, so the full text is stored with the index:
+  `desc/himalayas-<n>.jsonl.br`, `[job_id, text]` lines, 4,000 jobs per file (newest first, ~4 MB each), and each slim record's
+  `d` names its file. A run downloads only the files of the jobs it delivers. No request goes to Himalayas at run time.
+- **Failure.** 429/403: pause (30 s doubling, at most 5 min), stop for the night after 6 in a row or a Retry-After
+  over 10 min; 5 failed requests in a row or an unexpected response shape also stop it. Whatever was read stays (the
+  newest jobs), `complete: false`, and the build goes on. No state is kept between nights.
+- **Measured 2026-12-04** (owner's Mac, 60 pages): 1.2 s per page, no 429, every response served from their CDN cache;
+  1,196 jobs = 0.28 MB of slim shards + 1.1 MB of descriptions (so ~26 MB + ~115 MB for the whole list); a 1,000-row
+  delivery with descriptions from a local copy: 0.25 s.
+- **GitHub runner check 2026-12-03** (temporary workflow on this branch, run 47138136465): 300 pages / 6,000 jobs at
+  1 request/s read to the end with no 429 and no failed request, in under 8 minutes.
+- Sample without the employer boards: `node build_index.mjs --ats none --himalayas --himalayas-max-pages 50 --out /tmp/him`.
+
 ## Index format (v2: slim search index)
 
 ```
