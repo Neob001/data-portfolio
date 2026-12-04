@@ -67,3 +67,13 @@ test('age applies per ATS via built_at_by_ats: a stale part is left out, a fresh
   assert.equal(r2.ok, false);
   assert.match(r2.reason, /stale/);
 });
+
+test('the file is read line by line: lines after the _end line are ignored and blank lines are skipped', async () => {
+  // 2026-12-04: the Workday + Workable file (747 MB of text) could not be read as one string (Node's ~512 MB string
+  // limit), so the build fetched Workday itself and the index lost ~450,000 jobs. The reader no longer builds one string.
+  const p = write('blank.gz', [line(1), '', line(2), line(3), end('2026-11-21T09:00:00Z', 3), '{not json after the end']);
+  const r = await readBoardsFile(p, { maxAgeH: 36, minBoards: 3, now: NOW });
+  assert.equal(r.ok, true);
+  assert.equal(r.items.length, 3);
+  assert.equal(r.end.boards, 3);
+});
