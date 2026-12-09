@@ -40,7 +40,8 @@ if (( IF_DUE )); then
   if [[ -r "$WORK/last_pushed" ]]; then
     read _B _TS < "$WORK/last_pushed"
     AGE_H=$(( ($(date +%s) - ${_TS:-0}) / 3600 ))
-    # 12 h: a run that starts at 13:00 pushes around 18:30, and the next day's 13:00 run must not count as "not due".
+    # 12 h (was 20): last_pushed is now written on every push, and a 17:00 run that pushes at 19:30 must not make the
+    # next day's 13:00 run "not due".
     if (( AGE_H < ${IF_DUE_MIN_H:-12} )); then print -r -- "WORKDAY_LOCAL SKIP pushed ${AGE_H} h ago"; exit 0; fi
   fi
   DOW=$(date -u +%u); HM=$(date -u +%H%M)
@@ -69,16 +70,18 @@ rm -rf "$WORK/index" "$OUT.tmp"
 LIMIT_ARGS=()
 [[ -n "${WORKDAY_LIMIT:-}" ]] && LIMIT_ARGS=(--limit "$WORKDAY_LIMIT")
 T0=$SECONDS
-# Slow Workday read (owner OK 2026-12-09): Workday's bot protection refuses a share of requests from a client that asks
-# fast, so: one site at a time, WORKDAY_GAP_MS between request starts, the sites read longest ago first (--last-read),
-# for WORKDAY_BUDGET_MIN minutes. What one run does not reach keeps its last read (step 3, board by board).
-# --fetch-budget-min: no new board after that long on any platform (Workable needs ~95 min).
+# Rolling Workday read (2026-12-09): Workday's bot protection refuses most requests from this Mac since 2026-12-02,
+# so one run reaches only ~650 of ~4,800 sites. The sites read longest ago come first (--last-read) and what a run does
+# not reach keeps its last read (step 3, board by board). Pace = build_index.mjs POLICY unless WORKDAY_WORKERS /
+# WORKDAY_GAP_MS are set: a test at 1 site at a time, 1.5 s apart read 5 sites in 30 min (every refusal pauses the
+# whole queue), against ~130 per 30 min at the usual pace, so slower is not better here.
+# --fetch-budget-min 170: no new board after 170 min on any platform (Workable needs ~95 min, Workday has its own 150).
 LAST_READ="$WORK/last_read.json"
 ORDER_ARGS=(); [[ -r "$LAST_READ" && -z "${WORKDAY_LIMIT:-}" ]] && ORDER_ARGS=(--last-read "$LAST_READ")
-node --max-old-space-size=4096 "$WORK/src/scripts/jobs_index/build_index.mjs" --ats "$LOCAL_ATS" --fetch-budget-min "${LOCAL_FETCH_BUDGET_MIN:-320}" \
+node --max-old-space-size=4096 "$WORK/src/scripts/jobs_index/build_index.mjs" --ats "$LOCAL_ATS" --fetch-budget-min "${LOCAL_FETCH_BUDGET_MIN:-170}" \
   --boards "$WORK/src/scripts/jobs_index/boards.json" "${LIMIT_ARGS[@]}" "${ORDER_ARGS[@]}" \
-  --workday-workers "${WORKDAY_WORKERS:-1}" --workday-gap-ms "${WORKDAY_GAP_MS:-1500}" \
-  --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min "${WORKDAY_BUDGET_MIN:-300}" \
+  --workday-workers "${WORKDAY_WORKERS:-0}" --workday-gap-ms "${WORKDAY_GAP_MS:-0}" \
+  --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min "${WORKDAY_BUDGET_MIN:-150}" \
   --codec gz --no-tech --out "$WORK/index" --emit-boards "$OUT.tmp" > /dev/null 2> "$WORK/last_run.log" \
   || fail "build_index.mjs exited $? (see $WORK/last_run.log)"
 MINS=$(( (SECONDS - T0) / 60 ))

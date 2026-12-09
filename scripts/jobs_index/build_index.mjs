@@ -106,8 +106,8 @@ const { values: args } = parseArgs({
     'workday-max-jobs': { type: 'string', default: '300' }, // newest N jobs per Workday site (20 per request)
     'workday-site-budget-s': { type: 'string', default: '90' }, // stop paging one site after this long
     'workday-budget-min': { type: 'string', default: '85' }, // stop starting Workday sites after this long
-    // Slow read (owner's Mac, 2026-12-09): Workday's bot protection refuses a share of requests from a client that
-    // asks fast. 0 = the POLICY values (10 sites in flight, 120 ms between request starts).
+    // Pace of the Workday queue (tests on the owner's Mac, 2026-12-09). 0 = the POLICY values (10 sites in flight,
+    // 120 ms between request starts).
     // JSON { "<ats>:<token>": "<ISO time of the last good read>" } (merge_boards_file.py --last-read-out): Workday sites
     // are read oldest first, never-read ones before all, so a run that cannot finish the list continues where the
     // previous days stopped instead of re-reading the same sites.
