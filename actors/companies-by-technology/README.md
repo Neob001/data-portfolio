@@ -1,6 +1,6 @@
 # Companies by Technology — Technographics from Job Posts
 
-Find **companies that use a technology**, such as Snowflake, Salesforce, dbt, Kubernetes, SAP or HubSpot, from what their own job posts say. You get one row per company: which of your technologies its open jobs name and in how many jobs, its wider tech stack (top 15 technologies with categories), its open job count and its careers page. The data comes from the open jobs of **19,000+ companies' career sites** on Greenhouse, Lever, Ashby, Workable, Recruitee, Workday, Personio, Teamtailor, JazzHR and Pinpoint, refreshed every night. Use it for **sales prospecting and lead generation** (companies hiring Snowflake engineers run Snowflake), **account-based marketing**, **competitive displacement** (who still runs the tool you replace) and **market sizing**. **$15 per 1,000 companies**, and you pay only for the company rows you get.
+Find **companies that use a technology**, such as Snowflake, Salesforce, dbt, Kubernetes, SAP or HubSpot, from what their own job posts say. You get one row per company: which of your technologies its open jobs name and in how many jobs, its wider tech stack (top 15 technologies with categories), its open job count and its careers page. The data comes from the open jobs of **16,000+ companies' career sites** on Greenhouse, Lever, Ashby, Workable, Recruitee, Workday, Personio, Teamtailor, JazzHR and Pinpoint, refreshed every night. Use it for **sales prospecting and lead generation** (companies hiring Snowflake engineers run Snowflake), **account-based marketing**, **competitive displacement** (who still runs the tool you replace) and **market sizing**. **$15 per 1,000 companies**, and you pay only for the company rows you get.
 
 ## Quick start
 
@@ -107,7 +107,7 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 
 ## Coverage
 
-The nightly index holds **790,000+ open jobs from 19,000+ career sites**. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. **Workday** career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it ("Salesforce Administrator", "SAP FICO Consultant"); `jobs_with_text` shows this per company. JazzHR descriptions are filled in over several nights.
+The nightly index holds **450,000+ open jobs from 16,000+ career sites**. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. **Workday** career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it ("Salesforce Administrator", "SAP FICO Consultant"); `jobs_with_text` shows this per company. JazzHR descriptions are filled in over several nights.
 
 A technology named in a job post means the company works with it, plans to, or (for agencies and consultancies) serves clients who do; it is a signal, not an audited inventory.
 

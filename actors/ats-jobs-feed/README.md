@@ -2,7 +2,7 @@
 
 <!-- factpipe:hero:start -->
 
-**Search 900,000+ live openings from 19,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint job boards. Deduplicated JSON with salary, remote and location filters. $5 per 1,000 jobs.**
+**Search 450,000+ live openings from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint job boards. Deduplicated JSON with salary, remote and location filters. $5 per 1,000 jobs.**
 
 | Title | Company | Locations | Workplace | Salary min |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@
 
 <!-- factpipe:hero:end -->
 
-Search **live job openings from 19,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$5 per 1,000 jobs**, and you pay only for jobs delivered.
+Search **live job openings from 16,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$5 per 1,000 jobs**, and you pay only for jobs delivered.
 
 ## Quick start
 
