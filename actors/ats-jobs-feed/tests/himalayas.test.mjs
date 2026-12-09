@@ -120,6 +120,7 @@ test('index: a Himalayas job whose company + title an employer board has is left
     const m = await build(dir, { extraBoard: { board: { ats: 'greenhouse', token: 'twinco' }, name: twin.company_name, jobs: [employer] } });
     const h = m.agg.himalayas;
     assert.equal(h.duplicates_of_employer_boards, 1);
+    assert.equal(h.jobs_of_covered_employers, 0);
     assert.equal(h.jobs, FX.jobs.length - 1);
     const ids = (await Promise.all(h.shards.map(async (s) => unpack(await readFile(join(dir, s.file)), s.file).slice(1)))).flat().map((r) => r.job_id);
     assert.ok(!ids.includes(twin.job_id));
@@ -207,4 +208,21 @@ test('Jobs Feed opts in: main.js passes the source; input schema, dataset schema
   const readme = await read('README.md');
   assert.match(readme, /\*\*Himalayas\*\* \(added 2026-12\)/);
   assert.match(readme, /\| Himalayas \| \[Public jobs API\]/);
+});
+
+test('index: every Himalayas job of a company whose own board is in the index is left out, also under another title', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'him-d-'));
+  try {
+    const twin = jobsOf()[1];
+    const sameCompany = jobsOf().filter((j) => j.company_name === twin.company_name).length;
+    // The employer's board has one job under a title Himalayas does not list, and writes its name with a legal suffix.
+    const employer = { ...twin, ats: 'greenhouse', company_board: 'twinco', company_name: `${twin.company_name}, Inc.`, job_id: 'greenhouse:twinco:2',
+      title: 'Office Manager', job_url: 'https://job-boards.greenhouse.io/twinco/jobs/2', apply_url: 'https://job-boards.greenhouse.io/twinco/jobs/2' };
+    const m = await build(dir, { extraBoard: { board: { ats: 'greenhouse', token: 'twinco' }, name: employer.company_name, jobs: [employer] } });
+    const h = m.agg.himalayas;
+    assert.deepEqual([h.duplicates_of_employer_boards, h.jobs_of_covered_employers], [0, sameCompany]);
+    assert.equal(h.jobs, FX.jobs.length - sameCompany);
+    const rows = (await Promise.all(h.shards.map(async (s) => unpack(await readFile(join(dir, s.file)), s.file).slice(1)))).flat();
+    assert.ok(rows.length > 0 && rows.every((r) => r.company_name !== twin.company_name));
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

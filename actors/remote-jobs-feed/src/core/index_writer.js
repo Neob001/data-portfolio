@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { gzipSync, brotliCompressSync, constants as Z } from 'node:zlib';
 import { join } from 'node:path';
 import { dedupeKey, dedupeLite, preferLite, boardKey, companyTitleKey, AGGREGATOR_SOURCES } from './transform.js';
+import { companyKey } from './text.js';
 import { factorBoardKeywords, jobKeywordTokens, KW_MAX_CHARS } from './keywords.js';
 import { ageBand, bandWindow, AGE_BANDS, INDEX_FORMAT, SLIM_FIELDS, defaultApplyUrl } from './index_format.js';
 import { detectTechIds, selfTechIds, boilerplateParagraphs, stripBoilerplate, TECHNOLOGIES, TECH_DICTIONARY_VERSION } from './tech.js';
@@ -90,6 +91,7 @@ export class IndexWriter {
     this.techError = null; // set by techFailed(): detection switched off, no companies_tech asset
     // Aggregator sources: own dedupe map, own temp files; `titles` = company+title keys of every employer-board job.
     this.titles = new Set();
+    this.companies = new Set(); // company keys (text.js companyKey) of every employer-board job
     this.agg = new Map(); // source -> { best: Map(dedupe key -> lite), raw: stream, jobs, fetched_at, meta }
   }
 
@@ -135,6 +137,8 @@ export class IndexWriter {
       const key = dedupeKey(job);
       const lite = dedupeLite(job);
       this.titles.add(companyTitleKey(job));
+      const ck = companyKey(job.company_name || job.company_board);
+      if (ck) this.companies.add(ck);
       const cur = this.best.get(key);
       if (!cur) {
         this.best.set(key, { lite, dups: [] });
@@ -163,7 +167,7 @@ export class IndexWriter {
    * Add jobs of an aggregator source (transform.js AGGREGATOR_SOURCES), any number of calls per source: full output
    * records with description_text. They never touch the employer-board part of the index: own dedupe (same company +
    * title + locations within the source), and finish() leaves out every job whose company + title an employer board
-   * has. Memory: one small entry per job; records and descriptions are streamed to temp files.
+   * has, and every other job of a company whose own board is in the index. Memory: one small entry per job; records and descriptions are streamed to temp files.
    * @param meta merged into manifest.agg[source] (e.g. { complete, pages } of the read)
    */
   async addAggregated(source, jobs, meta = null) {
@@ -203,12 +207,17 @@ export class IndexWriter {
       const kept = [];
       let dupSelf = 0;
       let dupEmployer = 0;
+      let coveredEmployer = 0;
       const seen = new Set();
       for await (const line of readLines(path)) {
         const { key, tk, rec } = JSON.parse(line);
         if (a.best.get(key)?.job_id !== rec.job_id || seen.has(rec.job_id)) { dupSelf += 1; continue; }
         seen.add(rec.job_id);
         if (this.titles.has(tk)) { dupEmployer += 1; continue; }
+        // The company's own board is in the index: its board is the record of what is open there. The job board's
+        // copy is then a reworded title of a job we have, or a job the employer has closed (2026-12-04: Stripe).
+        const ck = tk.slice(0, tk.indexOf('#'));
+        if (ck && this.companies.has(ck)) { coveredEmployer += 1; continue; }
         kept.push([rec.job_id, rec.posted_at || '']);
       }
       kept.sort((x, y) => y[1].localeCompare(x[1]) || x[0].localeCompare(y[0]));
@@ -272,7 +281,7 @@ export class IndexWriter {
         }
         if (chunk.length) await writeChunk(chunk);
       }
-      out[source] = { ...a.meta, jobs: kept.length, jobs_read: a.jobs, duplicates_within_source: dupSelf, duplicates_of_employer_boards: dupEmployer,
+      out[source] = { ...a.meta, jobs: kept.length, jobs_read: a.jobs, duplicates_within_source: dupSelf, duplicates_of_employer_boards: dupEmployer, jobs_of_covered_employers: coveredEmployer,
         with_description: withText, fetched_at: a.fetched_at, bytes, desc_block_jobs: AGG_DESC_BLOCK_JOBS, desc, shards };
     }
     return out;

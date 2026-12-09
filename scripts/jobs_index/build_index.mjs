@@ -851,7 +851,7 @@ async function main() {
     hosted: hostedReport,
     // Himalayas read (requests, stop reason) + what the index kept of it (duplicates of employer boards left out).
     himalayas: himalayas ? { ...himalayas, ...Object.fromEntries(Object.entries(manifest.agg?.himalayas || {})
-      .filter(([k]) => ['jobs', 'duplicates_within_source', 'duplicates_of_employer_boards', 'with_description', 'bytes'].includes(k))),
+      .filter(([k]) => ['jobs', 'duplicates_within_source', 'duplicates_of_employer_boards', 'jobs_of_covered_employers', 'with_description', 'bytes'].includes(k))),
     shards: manifest.agg?.himalayas?.shards?.length ?? 0, desc_files: manifest.agg?.himalayas?.desc?.length ?? 0 } : null,
     boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null, dropped_ats: fromFile.dropped || {},
       ats: fromFile.ats, boards: fromFile.end?.boards ?? null, jobs: fromFile.end?.jobs ?? null } : null,
