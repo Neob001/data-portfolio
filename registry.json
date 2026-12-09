@@ -1135,7 +1135,7 @@
           "LEAD_GENERATION"
         ]
       },
-      "notes": "Index: GitHub release jobs-index, daily Actions build (first run 2026-09-19: 349,840 jobs, 11,035 boards incl. Workable, 52.8 MB, 3.5 h). Staging 2026-09-20: prefilled 20 rows/4.8s; worst case 67 rows/99s over 47 shards; empty input 100 rows/15s; incremental second pass delivered 0 repeats.",
+      "notes": "Index: GitHub release jobs-index, daily Actions build (first run 2026-09-19: 349,840 jobs, 11,035 boards incl. Workable, 52.8 MB, 3.5 h). Staging 2026-09-20: prefilled 20 rows/4.8s; worst case 67 rows/99s over 47 shards; empty input 100 rows/15s; incremental second pass delivered 0 repeats. Himalayas (2026-12-09): build 0.1.27 live reads manifest.agg.himalayas (remote job board, newest ~40-50k jobs a night inside their no-key daily request limit; rows ats \"himalayas\"); owner APPROVE 2026-12-03/04.",
       "staging_validated": true,
       "monetization_configured": true,
       "staging_started_at": "2026-09-19T13:46:36Z",
