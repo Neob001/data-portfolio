@@ -1127,9 +1127,9 @@
       },
       "listing": {
         "title": "Jobs Feed API — Workday, Greenhouse, Lever & Ashby Jobs",
-        "description": "Job listings API: 900,000+ job postings from 19,000+ companies on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR & Pinpoint. Salary, seniority & remote filters. $5 per 1,000 jobs.",
+        "description": "Job listings API: 450,000+ job postings from 16,000+ companies on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR & Pinpoint. Salary, seniority & remote filters. $5 per 1,000 jobs.",
         "seoTitle": "Job Listings API: Workday, Greenhouse, Lever & Ashby Jobs",
-        "seoDescription": "Job postings API: 900k+ open jobs from 19k company career sites (Workday, Greenhouse, Lever, Ashby, Personio...). Daily new-jobs feed, salary, seniority.",
+        "seoDescription": "Job postings API: 450k+ open jobs from 16k company career sites (Workday, Greenhouse, Lever, Ashby, Personio...). Daily new-jobs feed, salary, seniority.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
@@ -1631,9 +1631,9 @@
       },
       "listing": {
         "title": "Bulk Job Postings Feed — All New Jobs Daily",
-        "description": "Every new job posting, every day: 790,000+ jobs from 19,000+ company career sites (Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee) as one bulk feed. Only jobs not delivered before.",
+        "description": "Every new job posting, every day: 450,000+ jobs from 16,000+ company career sites (Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee) as one bulk feed. Only jobs not delivered before.",
         "seoTitle": "Bulk Job Postings Feed: All New Jobs Daily (Job Data Feed)",
-        "seoDescription": "Bulk job data feed: every new job posting from 19,000+ company career sites (Workday, Greenhouse, Lever, Ashby...) daily, only jobs not delivered before.",
+        "seoDescription": "Bulk job data feed: every new job posting from 16,000+ company career sites (Workday, Greenhouse, Lever, Ashby...) daily, only jobs not delivered before.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
@@ -1725,9 +1725,9 @@
       },
       "listing": {
         "title": "Companies by Technology — Technographics from Job Posts",
-        "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 19,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
+        "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 16,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
         "seoTitle": "Companies Using Snowflake, Salesforce, dbt: Tech Stack API",
-        "seoDescription": "Find companies using any of 600+ technologies, read from the open job posts of 19,000+ companies' career sites: tech stack and job counts per company.",
+        "seoDescription": "Find companies using any of 600+ technologies, read from the open job posts of 16,000+ companies' career sites: tech stack and job counts per company.",
         "categories": [
           "LEAD_GENERATION",
           "JOBS"

@@ -2,7 +2,7 @@
   "actorSpecification": 1,
   "name": "companies-by-technology",
   "title": "Companies by Technology — Technographics from Job Posts",
-  "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 19,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
+  "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 16,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
   "version": "0.1",
   "buildTag": "latest",
   "input": "../INPUT_SCHEMA.json",
