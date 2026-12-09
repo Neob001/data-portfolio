@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readBoardsFile } from '../build_index.mjs';
+import { readBoardsFile, oldestFirst } from '../build_index.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'boards-from-'));
 const job = (i) => ({ job_id: `workday:acme.wd1/ext:${i}`, title: `Engineer ${i}`, fetched_at: '2026-11-21T08:00:00Z' });
@@ -77,3 +77,26 @@ test('the file is read line by line: lines after the _end line are ignored and b
   assert.equal(r.items.length, 3);
   assert.equal(r.end.boards, 3);
 });
+
+test('a board carried from an earlier day has its own read_at: one read too long ago is left out, the platform stays', async () => {
+  const carried = (i, readAt) => JSON.stringify({ read_at: readAt, board: { ats: 'workday', token: `acme${i}.wd1/ext` }, name: `Acme ${i}`, jobs: [job(i)] });
+  const p = write('perboard.gz', [carried(1, '2026-11-21T09:00:00Z'), carried(2, '2026-11-16T09:00:00Z'), carried(3, '2026-11-10T09:00:00Z'), line(4),
+    end('2026-11-21T09:00:00Z', 4)]);
+  const r = await readBoardsFile(p, { maxAgeH: 168, minBoards: 3, now: NOW });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.items.map((it) => it.board.token), ['acme1.wd1/ext', 'acme2.wd1/ext', 'acme4.wd1/ext']); // acme3: read 11 days ago
+  assert.equal(r.old_boards, 1);
+  // With too few boards left after that, the platform is fetched by the build itself, as before.
+  const r2 = await readBoardsFile(p, { maxAgeH: 100, minBoards: 3, now: NOW });
+  assert.equal(r2.ok, false);
+  assert.match(r2.reason, /too few/);
+});
+
+test('oldestFirst: never-read sites first, then by last good read, order kept among equals', () => {
+  const b = (t) => ({ ats: 'workday', token: t });
+  const list = [b('a'), b('b'), b('c'), b('d'), b('e')];
+  const last = { 'workday:a': '2026-12-08T10:00:00Z', 'workday:c': '2026-12-05T10:00:00Z', 'workday:d': '2026-12-08T10:00:00Z', 'workable:b': '2026-12-01T00:00:00Z' };
+  assert.deepEqual(oldestFirst(list, last).map((x) => x.token), ['b', 'e', 'c', 'a', 'd']);
+  assert.deepEqual(oldestFirst(list, {}).map((x) => x.token), ['a', 'b', 'c', 'd', 'e']);
+});
+

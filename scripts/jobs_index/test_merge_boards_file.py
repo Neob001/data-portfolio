@@ -64,5 +64,84 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(m.main(['--new', new, '--old', self.old, '--out', os.path.join(self.d, 'o.gz'), '--min-boards', '3']), 1)
 
 
+class PerBoardTest(unittest.TestCase):
+    """--per-board workday: every site keeps its newest read; sites not read today are carried while young enough."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.old = os.path.join(self.d, 'old.gz')
+        with gzip.open(self.old, 'wt') as f:
+            # wd0..wd3 read with the old part (12-01 05:00), wd4 carried since 11-24 (too old on 12-02 12:00 at 168 h),
+            # wd5 compact JSON as Node writes it, read 11-30.
+            for i in range(4):
+                f.write(json.dumps({'board': {'ats': 'workday', 'token': f'wd{i}'}, 'name': f'wd{i}', 'jobs': [{'job_id': f'old{i}'}]}) + '\n')
+            f.write(json.dumps({'read_at': '2026-11-24T05:00:00Z', 'board': {'ats': 'workday', 'token': 'wd4'}, 'name': 'wd4', 'jobs': [{'job_id': 'old4'}]}) + '\n')
+            f.write('{"read_at":"2026-11-30T05:00:00.000Z","board":{"ats":"workday","token":"wd5.wd1/Careers"},"name":"wd5","jobs":[{"job_id":"old5","title":"a \\"token\\": \\"x\\""}]}\n')
+            f.write(json.dumps({'board': {'ats': 'workable', 'token': 'wlold'}, 'name': 'wlold', 'jobs': [{'job_id': 'w'}]}) + '\n')
+            f.write(json.dumps({'_end': True, 'built_at': '2026-12-01T05:00:00Z', 'by_ats': {}}) + '\n')
+        self.new = os.path.join(self.d, 'new.gz')
+        with gzip.open(self.new, 'wt') as f:
+            f.write('{"read_at":"2026-12-02T09:30:00.000Z","board":{"ats":"workday","token":"wd1"},"name":"wd1","jobs":[{"job_id":"new1"}]}\n')
+            f.write(json.dumps({'board': {'ats': 'workday', 'token': 'wd9'}, 'name': 'wd9', 'jobs': [{'job_id': 'new9'}]}) + '\n')
+            for i in range(3):
+                f.write(json.dumps({'board': {'ats': 'workable', 'token': f'w{i}'}, 'name': 'w', 'jobs': [{'job_id': f'w{i}'}]}) + '\n')
+            f.write(json.dumps({'_end': True, 'built_at': '2026-12-02T10:00:00Z', 'empty': ['workday:wd2', 'workable:wlold'], 'by_ats': {}}) + '\n')
+
+    def test_line_info_and_stamp(self):
+        raw = '{"board":{"ats":"workday","token":"acme.wd1/Jobs"},"name":"Acme","jobs":[{"token":"no"}]}'
+        self.assertEqual(m.line_info(raw), ('acme.wd1/Jobs', None))
+        st = m.stamp(raw, '2026-12-02T10:00:00Z')
+        self.assertEqual(m.line_info(st), ('acme.wd1/Jobs', '2026-12-02T10:00:00Z'))
+        self.assertEqual(json.loads(st)['jobs'], [{'token': 'no'}])
+        self.assertEqual(m.stamp(st, 'other'), st)
+
+    def test_fresh_replaces_old_and_the_rest_is_carried(self):
+        parts, fresh, kept, refused = m.merge(m.read(self.new), m.read(self.old), min_boards=3, last_workday=1000, now=NOW,
+                                              per_board=('workday',), max_board_age_h=168)
+        self.assertEqual((fresh, kept, refused), (['workable', 'workday'], [], {}))  # 2 fresh sites are not "a shrunken read"
+        lines, newest, info = parts['workday']
+        got = {json.loads(l)['board']['token']: json.loads(l) for l in lines}
+        self.assertEqual(sorted(got), ['wd0', 'wd1', 'wd3', 'wd5.wd1/Careers', 'wd9'])  # wd2: no open job today; wd4: too old
+        self.assertEqual(got['wd1']['jobs'], [{'job_id': 'new1'}])
+        self.assertEqual(got['wd1']['read_at'], '2026-12-02T09:30:00.000Z')
+        self.assertEqual(got['wd9']['read_at'], '2026-12-02T10:00:00Z')
+        self.assertEqual(got['wd0']['read_at'], '2026-12-01T05:00:00Z')
+        self.assertEqual(got['wd5.wd1/Careers']['read_at'], '2026-11-30T05:00:00.000Z')
+        self.assertEqual(newest, '2026-12-02T10:00:00Z')
+        self.assertEqual({k: info[k] for k in ('fresh', 'carried', 'dropped_too_old', 'dropped_no_jobs')},
+                         {'fresh': 2, 'carried': 3, 'dropped_too_old': 1, 'dropped_no_jobs': 1})
+        self.assertEqual(info['oldest_h'], 55.0)
+        # Workable is still merged as a whole.
+        self.assertEqual(len(parts['workable'][0]), 3)
+
+    def test_a_run_without_any_workday_site_keeps_the_young_ones(self):
+        new = os.path.join(self.d, 'n2.gz')
+        write(new, [('workable', f'w{i}') for i in range(3)], {'_end': True, 'built_at': '2026-12-02T10:00:00Z', 'by_ats': {}})
+        parts, fresh, kept, _ = m.merge(m.read(new), m.read(self.old), min_boards=3, now=NOW, per_board=('workday',), max_board_age_h=60)
+        self.assertEqual((fresh, kept), (['workable'], ['workday']))
+        self.assertEqual(len(parts['workday'][0]), 5)  # wd0..wd3 (31 h) + wd5 (55 h); wd4 too old
+        self.assertEqual(parts['workday'][1], '2026-12-01T05:00:00Z')
+
+    def test_main_writes_the_file_summary_and_last_read(self):
+        out = os.path.join(self.d, 'out.gz')
+        last = os.path.join(self.d, 'last.json')
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = m.main(['--new', self.new, '--old', self.old, '--out', out, '--min-boards', '3', '--per-board', 'workday',
+                         '--max-board-age-h', '100000', '--last-read-out', last])
+        self.assertEqual(rc, 0)
+        summary = json.loads(buf.getvalue())
+        self.assertEqual(summary['per_board']['workday']['fresh'], 2)
+        self.assertEqual(summary['by_ats']['workday']['boards'], 6)
+        by, end = m.read(out)
+        self.assertEqual(len(by['workday']), 6)
+        self.assertEqual(end['built_at_by_ats']['workday'], '2026-12-02T10:00:00Z')
+        lr = json.load(open(last))
+        self.assertEqual(lr['workday:wd1'], '2026-12-02T09:30:00.000Z')
+        self.assertEqual(lr['workday:wd4'], '2026-11-24T05:00:00Z')
+        self.assertNotIn('workable:w0', lr)
+
+
 if __name__ == '__main__':
     unittest.main()

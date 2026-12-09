@@ -106,6 +106,14 @@ const { values: args } = parseArgs({
     'workday-max-jobs': { type: 'string', default: '300' }, // newest N jobs per Workday site (20 per request)
     'workday-site-budget-s': { type: 'string', default: '90' }, // stop paging one site after this long
     'workday-budget-min': { type: 'string', default: '85' }, // stop starting Workday sites after this long
+    // Slow read (owner's Mac, 2026-12-09): Workday's bot protection refuses a share of requests from a client that
+    // asks fast. 0 = the POLICY values (10 sites in flight, 120 ms between request starts).
+    // JSON { "<ats>:<token>": "<ISO time of the last good read>" } (merge_boards_file.py --last-read-out): Workday sites
+    // are read oldest first, never-read ones before all, so a run that cannot finish the list continues where the
+    // previous days stopped instead of re-reading the same sites.
+    'last-read': { type: 'string', default: '' },
+    'workday-workers': { type: 'string', default: '0' },
+    'workday-gap-ms': { type: 'string', default: '0' },
     'personio-budget-min': { type: 'string', default: '45' }, // stop starting Personio boards after this long
     'teamtailor-budget-min': { type: 'string', default: '45' }, // stop starting Teamtailor boards after this long
     'teamtailor-max-jobs': { type: 'string', default: '1000' }, // newest-first pages of 100 per Teamtailor site
@@ -297,6 +305,12 @@ function rotateDaily(list, now = new Date()) {
   return [...list.slice(k), ...list.slice(0, k)];
 }
 
+/** Boards ordered by their last good read, oldest first; never-read boards first (stable within equal times). */
+export function oldestFirst(list, lastRead = {}) {
+  const t = (b) => Date.parse(lastRead[`${b.ats}:${b.token}`] || 0) || 0;
+  return list.map((b, i) => [t(b), i, b]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
+}
+
 function pacer(gapMs) {
   let next = 0;
   let gap = gapMs;
@@ -308,7 +322,7 @@ function pacer(gapMs) {
     if (ms) await new Promise((r) => setTimeout(r, ms));
   };
   // After a rate limit: double the spacing between request starts (at most RATE_LIMIT.maxGapMs), for the rest of the build.
-  wait.slow = () => { gap = Math.min(RATE_LIMIT.maxGapMs, Math.max(gap * 2, 250)); return gap; };
+  wait.slow = () => { gap = Math.max(gap, Math.min(RATE_LIMIT.maxGapMs, Math.max(gap * 2, 250))); return gap; }; // never faster than now
   // After RATE_LIMIT.speedUpAfter successful boards in a row: halve it again, never below the platform's own spacing.
   wait.fast = () => { gap = Math.max(gapMs, Math.floor(gap / 2)); return gap; };
   wait.gap = () => gap;
@@ -415,6 +429,7 @@ export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now 
   // Read line by line: the whole file as one string fails above ~512 MB of text (Node's string limit), which the
   // Workday + Workable file passed on 2026-12-04 (747 MB): that build fell back to fetching Workday itself (3,000 jobs).
   let end = null;
+  let oldBoards = 0;
   const items = [];
   const input = createReadStream(path);
   const gunzip = createGunzip();
@@ -427,7 +442,11 @@ export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now 
         let o;
         try { o = JSON.parse(l); } catch { return 'corrupt line'; }
         if (o._end) { end = o; break; }
-        if (o?.board?.ats && o.board.token && Array.isArray(o.jobs)) items.push(o);
+        if (!(o?.board?.ats && o.board.token && Array.isArray(o.jobs))) continue;
+        // A board carried over from an earlier day (merge_boards_file.py --per-board) has its own read time: one read
+        // longer ago than maxAgeH is left out on its own, the rest of its platform stays.
+        if (o.read_at && !((now - Date.parse(o.read_at)) / 3600000 <= maxAgeH)) { oldBoards += 1; continue; }
+        items.push(o);
       }
       return null;
     })();
@@ -456,7 +475,7 @@ export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now 
     return { ok: false, reason: `too few boards: ${items.length} < ${minBoards}`, end, items: [], dropped };
   }
   const kept = Object.keys(dropped).length ? items.filter((it) => !(it.board.ats in dropped)) : items;
-  return { ok: true, reason: null, end, items: kept, dropped };
+  return { ok: true, reason: null, end, items: kept, dropped, old_boards: oldBoards };
 }
 
 async function main() {
@@ -506,14 +525,14 @@ async function main() {
   if (args['emit-boards']) {
     const gz = createGzip();
     const done = new Promise((res, rej) => { gz.pipe(createWriteStream(args['emit-boards'])).on('finish', res).on('error', rej); });
-    emit = { gz, done, boards: 0, jobs: 0 };
+    emit = { gz, done, boards: 0, jobs: 0, empty: [] };
     const add = writer.addBoard.bind(writer);
     writer.addBoard = async (board, name, jobs) => {
       if (jobs?.length) {
-        if (!emit.gz.write(`${JSON.stringify({ board, name, jobs })}\n`)) await new Promise((r) => emit.gz.once('drain', r));
+        if (!emit.gz.write(`${JSON.stringify({ read_at: new Date().toISOString(), board, name, jobs })}\n`)) await new Promise((r) => emit.gz.once('drain', r));
         emit.boards += 1;
         emit.jobs += jobs.length;
-      }
+      } else if (board?.ats && board.token) emit.empty.push(`${board.ats}:${board.token}`); // read fine, no open job: not carried over
       return add(board, name, jobs);
     };
   }
@@ -531,6 +550,11 @@ async function main() {
   const queues = new Map();
   for (const b of boards) (queues.get(b.ats) || queues.set(b.ats, []).get(b.ats)).push(b);
   for (const a of ['workday', ...FEED_ATS]) if (queues.has(a)) queues.set(a, rotateDaily(queues.get(a)));
+  if (args['last-read'] && queues.has('workday')) {
+    let last = {};
+    try { last = JSON.parse(await readFile(args['last-read'], 'utf8')); } catch (e) { console.error(`--last-read ${args['last-read']} not used (${e.message})`); }
+    queues.set('workday', oldestFirst(queues.get('workday'), last));
+  }
   // JazzHR / Pinpoint: cached state from earlier nights, tonight's JazzHR sitemaps, read order + carry-over.
   const hosted = {};
   const hostedCfg = {
@@ -599,7 +623,8 @@ async function main() {
 
   await Promise.all([himalayasRead, ...[...queues.entries()].map(async ([ats, queued]) => {
     const list = HOSTED_ATS.has(ats) ? await prepareHosted(ats, queued) : queued;
-    const pol = POLICY[ats] || { workers: 2, gapMs: 500 };
+    let pol = POLICY[ats] || { workers: 2, gapMs: 500 };
+    if (ats === 'workday') pol = { workers: Number(args['workday-workers']) || pol.workers, gapMs: Number(args['workday-gap-ms']) || pol.gapMs };
     const wait = pacer(pol.gapMs);
     let next = 0;
     const getJson = args.transport === 'curl' ? curlJson : fetchJson;
@@ -826,7 +851,7 @@ async function main() {
       carried_jobs: h.carried_jobs, cache: await saveHosted(a, h.state) };
   }
   if (emit) {
-    emit.gz.end(`${JSON.stringify({ _end: true, built_at: new Date().toISOString(), ats: Object.keys(stats.by_ats), boards: emit.boards, jobs: emit.jobs, by_ats: stats.by_ats })}\n`);
+    emit.gz.end(`${JSON.stringify({ _end: true, built_at: new Date().toISOString(), ats: Object.keys(stats.by_ats), boards: emit.boards, jobs: emit.jobs, empty: emit.empty, by_ats: stats.by_ats })}\n`);
     await emit.done;
     console.error(`emitted ${emit.boards} boards / ${emit.jobs} jobs -> ${args['emit-boards']}`);
   }
@@ -853,7 +878,7 @@ async function main() {
     himalayas: himalayas ? { ...himalayas, ...Object.fromEntries(Object.entries(manifest.agg?.himalayas || {})
       .filter(([k]) => ['jobs', 'duplicates_within_source', 'duplicates_of_employer_boards', 'jobs_of_covered_employers', 'with_description', 'bytes'].includes(k))),
     shards: manifest.agg?.himalayas?.shards?.length ?? 0, desc_files: manifest.agg?.himalayas?.desc?.length ?? 0 } : null,
-    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null, dropped_ats: fromFile.dropped || {},
+    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null, dropped_ats: fromFile.dropped || {}, old_boards: fromFile.old_boards || 0,
       ats: fromFile.ats, boards: fromFile.end?.boards ?? null, jobs: fromFile.end?.jobs ?? null } : null,
     jobs_before_dedupe: manifest.jobs_before_dedupe,
     jobs: manifest.jobs,
