@@ -1176,7 +1176,15 @@
           "run_with_results_usd": 0.01,
           "note": "P4 (owner-approved 2026-11-16), scheduled in Console 2026-11-26, effective 2026-12-10T03:45Z after Apify's 14-day notice; adds run-with-results $0.01 once per run with >= 1 job (no discounts)"
         }
-      ]
+      ],
+      "pending_price_change": {
+        "status": "NOT submitted",
+        "blocked_until": "2026-12-26",
+        "reason": "Apify allows one pricing change per Actor per month, counted from when the last change was SUBMITTED (P4: 2026-11-26), not from when it took effect. PUT /acts on 2026-12-10 -> 403 cannot-modify-actor-pricing-too-frequently ('You can do another modification on December 26, 2026').",
+        "change": "add event company-result (copy of companies-by-technology: $0.015; BRONZE 0.0135, SILVER 0.012, GOLD 0.0105; PLATINUM/DIAMOND = GOLD; isPrimaryEvent false, isOneTimeEvent false); job-result and run-with-results as live, except the job-result description: 'Nothing else is charged.' -> 'Runs with no results are free.' (owner APPROVE 2026-11-30 and 2026-12-02)",
+        "how": "PUT /v2/acts/<id> {pricingInfos: existing entries + one new PAY_PER_EVENT entry with all three events and startedAt >= now + 14 days} (without startedAt -> 403 cannot-modify-actor-pricing-with-immediate-effect). Earliest effective date 2027-01-09.",
+        "todo_on_effective": "merge branch claude/jobs-feed-tech-mode (mode guarded until this event is live), remove the README sentence 'This mode is being rolled out...', rebuild; scheduled task jobs-feed-tech-mode-live does this (now dated 2026-12-25: must move to the day after the effective date); set ppe_events.job-result.description to the new text and add ppe_events.company-result"
+      }
     },
     "remote-jobs-feed": {
       "apify_actor_id": "vsQjoYbCDY2wUzmIT",
