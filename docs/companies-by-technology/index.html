@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Companies Using Snowflake, Salesforce, dbt: Tech Stack API</title>
-<meta name="description" content="Find companies using any of 600+ technologies, read from the open job posts of 19,000+ companies&#x27; career sites: tech stack and job counts per company.">
+<meta name="description" content="Find companies using any of 600+ technologies, read from the open job posts of 16,000+ companies&#x27; career sites: tech stack and job counts per company.">
 <link rel="canonical" href="https://neob001.github.io/data-portfolio/companies-by-technology/">
 <link rel="stylesheet" href="../style.css">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Companies Using Snowflake, Salesforce, dbt: Tech Stack API">
-<meta property="og:description" content="Find companies using any of 600+ technologies, read from the open job posts of 19,000+ companies&#x27; career sites: tech stack and job counts per company.">
+<meta property="og:description" content="Find companies using any of 600+ technologies, read from the open job posts of 16,000+ companies&#x27; career sites: tech stack and job counts per company.">
 <meta property="og:url" content="https://neob001.github.io/data-portfolio/companies-by-technology/">
 <meta property="og:site_name" content="factpipe Actor Tutorials">
 <meta name="twitter:card" content="summary">
@@ -18,7 +18,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Companies by Technology \u2014 Technographics from Job Posts",
-  "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 19,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
+  "description": "Find companies using Snowflake, Salesforce, dbt, Kubernetes or 600 more technologies, read from 16,000+ companies' job posts. One row per company with its tech stack and job counts. $15 per 1,000 companies.",
   "url": "https://neob001.github.io/data-portfolio/companies-by-technology/",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Any (cloud, runs on Apify)",
@@ -41,7 +41,7 @@
 </header>
 <main class="wrap actor-page">
 <h1>Companies by Technology — Technographics from Job Posts</h1>
-<p>Find <strong>companies that use a technology</strong>, such as Snowflake, Salesforce, dbt, Kubernetes, SAP or HubSpot, from what their own job posts say. You get one row per company: which of your technologies its open jobs name and in how many jobs, its wider tech stack (top 15 technologies with categories), its open job count and its careers page. The data comes from the open jobs of <strong>19,000+ companies&#x27; career sites</strong> on Greenhouse, Lever, Ashby, Workable, Recruitee, Workday, Personio, Teamtailor, JazzHR and Pinpoint, refreshed every night. Use it for <strong>sales prospecting and lead generation</strong> (companies hiring Snowflake engineers run Snowflake), <strong>account-based marketing</strong>, <strong>competitive displacement</strong> (who still runs the tool you replace) and <strong>market sizing</strong>. <strong>$15 per 1,000 companies</strong>, and you pay only for the company rows you get.</p>
+<p>Find <strong>companies that use a technology</strong>, such as Snowflake, Salesforce, dbt, Kubernetes, SAP or HubSpot, from what their own job posts say. You get one row per company: which of your technologies its open jobs name and in how many jobs, its wider tech stack (top 15 technologies with categories), its open job count and its careers page. The data comes from the open jobs of <strong>16,000+ companies&#x27; career sites</strong> on Greenhouse, Lever, Ashby, Workable, Recruitee, Workday, Personio, Teamtailor, JazzHR and Pinpoint, refreshed every night. Use it for <strong>sales prospecting and lead generation</strong> (companies hiring Snowflake engineers run Snowflake), <strong>account-based marketing</strong>, <strong>competitive displacement</strong> (who still runs the tool you replace) and <strong>market sizing</strong>. <strong>$15 per 1,000 companies</strong>, and you pay only for the company rows you get.</p>
 <div class="quick-facts"><span class="badge">$15 / 1,000</span><a class="button" href="https://apify.com/factpipe/companies-by-technology" target="_blank" rel="noopener">View on Apify Store</a></div>
 <h2 id="quick-start">Quick start</h2>
 <ol><li>Click <strong>Start</strong> with the prefilled input: <code>technologies: [&quot;Snowflake&quot;]</code>, <code>minJobsMentioning: 2</code>, <code>maxResults: 20</code>. The run takes well under a minute.</li><li>You get the 20 companies with the most open jobs that name Snowflake, each with its tech stack, open jobs and careers page.</li><li>That first run costs at most <strong>$0.30</strong> (20 companies × $0.015), which fits in Apify&#x27;s free monthly credit. Then try <code>[&quot;Salesforce&quot;, &quot;HubSpot&quot;]</code>, <code>[&quot;dbt&quot;, &quot;Snowflake&quot;]</code> with <code>match: &quot;all&quot;</code>, or add <code>countries: [&quot;DE&quot;, &quot;GB&quot;]</code>.</li></ol>
@@ -144,7 +144,7 @@ console.log(items);
 <p>AI agents can find, run and pay for this Actor on their own; nothing to set up on our side.</p>
 <ul><li><strong>Connect:</strong> add <code>https://mcp.apify.com?tools=factpipe/companies-by-technology</code> to Claude, ChatGPT, Cursor, VS Code or any other MCP client and sign in with your Apify account. The agent sees the input schema, a description of every output field and this README.</li><li><strong>Example:</strong> &quot;Which companies in the UK use both Snowflake and dbt?&quot; becomes the input <code>{&quot;technologies&quot;: [&quot;Snowflake&quot;, &quot;dbt&quot;], &quot;match&quot;: &quot;all&quot;, &quot;countries&quot;: [&quot;GB&quot;], &quot;maxResults&quot;: 20}</code>.</li><li><strong>Cap the spend:</strong> pass <code>maxTotalChargeUsd</code> when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the companies already delivered; you are never charged above it.</li><li><strong>Output:</strong> flat JSON with the same fields on every run, read from the source by fixed rules (no language model, no estimates), so results can be cited as they are. <code>allFieldsDatasetUrl</code> in the run output has every field; <code>resultsDatasetUrl</code> has the table columns.</li></ul>
 <h2 id="coverage">Coverage</h2>
-<p>The nightly index holds <strong>790,000+ open jobs from 19,000+ career sites</strong>. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. <strong>Workday</strong> career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it (&quot;Salesforce Administrator&quot;, &quot;SAP FICO Consultant&quot;); <code>jobs_with_text</code> shows this per company. JazzHR descriptions are filled in over several nights.</p>
+<p>The nightly index holds <strong>450,000+ open jobs from 16,000+ career sites</strong>. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. <strong>Workday</strong> career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it (&quot;Salesforce Administrator&quot;, &quot;SAP FICO Consultant&quot;); <code>jobs_with_text</code> shows this per company. JazzHR descriptions are filled in over several nights.</p>
 <p>A technology named in a job post means the company works with it, plans to, or (for agencies and consultancies) serves clients who do; it is a signal, not an audited inventory.</p>
 <h2 id="sources-and-terms">Sources and terms</h2>
 <p>Only official, public, unauthenticated job-board APIs and feeds that the ATS vendors publish for displaying and syndicating open jobs, plus public career pages where a platform has no feed (JazzHR job pages&#x27; schema.org JobPosting data). robots.txt is checked for every career-site host. No logins, no LinkedIn. The job descriptions themselves are not published by this Actor; only the technology counts per company are.</p>

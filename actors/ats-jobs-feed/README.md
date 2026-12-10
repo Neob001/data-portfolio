@@ -2,7 +2,7 @@
 
 <!-- factpipe:hero:start -->
 
-**Search 450,000+ live openings from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint job boards. Deduplicated JSON with salary, remote and location filters. $5 per 1,000 jobs.**
+**Search 450,000+ live openings from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint job boards. Deduplicated JSON with salary, remote and location filters. $7 per 1,000 jobs.**
 
 | Title | Company | Locations | Workplace | Salary min |
 |---|---|---|---|---|
@@ -16,13 +16,13 @@
 
 <!-- factpipe:hero:end -->
 
-Search **live job openings from 16,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$5 per 1,000 jobs**, and you pay only for jobs delivered.
+Search **live job openings from 16,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$7 per 1,000 jobs** plus $0.01 per run that returns at least one job. Runs with no results are free.
 
 ## Quick start
 
 1. Click **Start** with the prefilled input: `keywords: ["engineer"]`, `remote: "remote_only"`, `postedWithinDays: 7`, `maxResults: 20`. The run takes well under a minute.
 2. You get the 20 most relevant remote engineering jobs posted in the last week (jobs with "engineer" in the title first, newest first among equals), each with company, locations, country codes, apply link and (where published) salary.
-3. That first run costs at most **$0.10** (20 jobs × $0.005), which fits in Apify's free monthly credit. Then change the filters or schedule the run with `sinceLastRun: true` to get a daily feed of new jobs only.
+3. That first run costs at most **$0.15** (20 jobs × $0.007, plus the $0.01 run fee), which fits in Apify's free monthly credit. Then change the filters or schedule the run with `sinceLastRun: true` to get a daily feed of new jobs only.
 
 ## What you get
 
@@ -130,11 +130,10 @@ More keywords matched means a higher score inside each band. Among equal scores,
 
 | Event | Price | Meaning |
 |---|---|---|
-| `job-result` | **$5.00 per 1,000** ($0.005 each) | One job record delivered, with or without its description. **No start fee. Runs with no matches, jobs skipped by `sinceLastRun`, jobs found closed at delivery time, and failed boards are never charged.** |
+| `job-result` | **$7.00 per 1,000** ($0.007 each) | One job record delivered, with or without its description. **Jobs skipped by `sinceLastRun`, jobs found closed at delivery time, and failed boards are never charged.** |
+| `run-with-results` | **$0.01 per run** | Charged once per run that returns at least one job. **Runs with no results are free.** |
 
-Example: 10,000 jobs cost **$50**. Set a maximum charge per run in Apify, and the Actor stops cleanly when it is reached.
-
-**Price change on December 10, 2026:** $7 per 1,000 jobs plus $0.01 per run that returns at least one job; runs with no results stay free.
+Example: a run that delivers 10,000 jobs costs **$70.01** ($70 for the jobs plus the $0.01 run fee). Set a maximum charge per run in Apify, and the Actor stops cleanly when it is reached.
 
 ## Use with AI agents (MCP)
 
@@ -210,7 +209,7 @@ These Actors search the same daily index of 730,000+ open jobs from 15,000+ comp
 ## FAQ
 
 **How is this different from LinkedIn or Indeed scrapers?**
-We don't scrape any job site. Every job comes from the employer's own applicant tracking system, through the official public API that also powers the company's careers page. That makes the data first-party and current: a job is gone from the feed once the employer closes it. It also carries the direct apply link, and there are no reposts, recruiter spam or login walls. There is no ban risk and no proxy cost, which is why it costs $5 per 1,000 jobs.
+We don't scrape any job site. Every job comes from the employer's own applicant tracking system, through the official public API that also powers the company's careers page. That makes the data first-party and current: a job is gone from the feed once the employer closes it. It also carries the direct apply link, and there are no reposts, recruiter spam or login walls. There is no ban risk and no proxy cost, which is why it costs $7 per 1,000 jobs.
 
 **How fresh is the data?**
 The search index is rebuilt daily. With `includeDescription` on (the default), every delivered job is re-checked live against the employer's ATS during your run, and closed jobs are dropped. `fetched_at` is when the index read that board, and `posted_at` is the employer's own publish date.
