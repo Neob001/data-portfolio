@@ -6,6 +6,13 @@ not shrink below --shrink-pct of the last pushed Workday count) or, failing that
 that part is <= --max-old-age-h old. The final {"_end": ...} line carries built_at_by_ats (when each part was read);
 build_index.mjs --boards-from checks the age per platform. built_at = the oldest part (older builds read only that).
 
+--per-board workday (2026-12-09): that platform is merged board by board instead. Workday's bot protection lets the Mac
+read only part of the ~4,800 sites per run, so every site read today replaces its old copy, and a site not read today
+keeps its last read while that is <= --max-board-age-h old (each line carries read_at; build_index.mjs checks it again).
+A site that answered today with no open job is dropped. Until 2026-12-08 a partial Workday read was thrown away whole
+and the last full read aged out after 7 days (index 913k -> 488k jobs). --last-read-out writes {"ats:token": read_at}
+for the next run's --last-read (oldest sites first).
+
   merge_boards_file.py --new run.jsonl.gz --old last.jsonl.gz --out merged.jsonl.gz --min-boards 500 [--last-workday N]
 
 Prints one JSON summary line. Exit 0 when at least one platform is fresh, 1 when none is (nothing worth pushing),
@@ -14,6 +21,7 @@ Prints one JSON summary line. Exit 0 when at least one platform is fresh, 1 when
 import argparse
 import gzip
 import json
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -44,17 +52,79 @@ def read(path):
     return (by_ats, end) if end else ({}, None)
 
 
+HEAD_RX = re.compile(r'"token":\s*"((?:[^"\\]|\\.)*)"')
+READ_AT_RX = re.compile(r'^\{\s*"read_at":\s*"([^"]+)"')
+
+
+def line_info(raw):
+    """-> (token, read_at or None) of a board line, without parsing its jobs."""
+    cut = raw.find('"jobs"')
+    head = raw[:cut if cut > 0 else 600]
+    tok = HEAD_RX.search(head)
+    ra = READ_AT_RX.match(head)
+    return (json.loads('"%s"' % tok.group(1)) if tok else None), (ra.group(1) if ra else None)
+
+
+def stamp(raw, read_at):
+    """The line with read_at as its first key (unchanged when it has one)."""
+    return raw if READ_AT_RX.match(raw) else '{"read_at": %s, %s' % (json.dumps(read_at), raw[1:].lstrip())
+
+
+def merge_boards(ats, new_lines, new_end, old_lines, old_end, max_board_age_h, now):
+    """Board-by-board merge of one platform -> (lines, newest read_at, info) or None when nothing is left."""
+    fresh_ts = new_end['built_at'] if new_end else None
+    empty = {e.split(':', 1)[1] for e in (new_end or {}).get('empty', []) if e.startswith(ats + ':')}
+    out, seen = [], set()
+    for raw in new_lines:
+        tok, ra = line_info(raw)
+        if tok is None or tok in seen:
+            continue
+        seen.add(tok)
+        out.append((ra or fresh_ts, stamp(raw, ra or fresh_ts)))
+    fresh_n = len(out)
+    carried = too_old = emptied = 0
+    if old_end:
+        old_ts = part_ts(old_end, ats)
+        for raw in old_lines:
+            tok, ra = line_info(raw)
+            if tok is None or tok in seen:
+                continue
+            seen.add(tok)
+            if tok in empty:
+                emptied += 1
+                continue
+            ra = ra or old_ts
+            if (now - parse_ts(ra)) / 3600 > max_board_age_h:
+                too_old += 1
+                continue
+            carried += 1
+            out.append((ra, stamp(raw, ra)))
+    if not out:
+        return None
+    times = sorted(parse_ts(t) for t, _ in out)
+    info = {'fresh': fresh_n, 'carried': carried, 'dropped_too_old': too_old, 'dropped_no_jobs': emptied,
+            'oldest_h': round((now - times[0]) / 3600, 1), 'median_h': round((now - times[len(times) // 2]) / 3600, 1)}
+    newest = max((t for t, _ in out), key=parse_ts)
+    return [raw for _, raw in out], newest, info
+
+
 def part_ts(end, ats):
     return (end.get('built_at_by_ats') or {}).get(ats) or end['built_at']
 
 
-def merge(new, old, min_boards, last_workday=0, shrink_pct=60, max_old_age_h=168, now=None):
+def merge(new, old, min_boards, last_workday=0, shrink_pct=60, max_old_age_h=168, now=None, per_board=(), max_board_age_h=168):
     now = time.time() if now is None else now
     new_by, new_end = new
     old_by, old_end = old
     parts, fresh, kept, refused = {}, [], [], {}
     for a in sorted(set(new_by) | set(old_by)):
         n = len(new_by.get(a, []))
+        if a in per_board:
+            m = merge_boards(a, new_by.get(a, []), new_end, old_by.get(a, []), old_end, max_board_age_h, now)
+            if m:
+                parts[a] = m
+                (fresh if m[2]['fresh'] else kept).append(a)
+            continue
         ok = n >= min_boards
         if ok and a == 'workday' and last_workday > 0 and n * 100 < last_workday * shrink_pct:
             ok = False
@@ -73,7 +143,8 @@ def merge(new, old, min_boards, last_workday=0, shrink_pct=60, max_old_age_h=168
 def write(path, parts):
     by_ats, boards, jobs = {}, 0, 0
     with gzip.open(path, 'wt', encoding='utf-8') as f:
-        for a, (lines, _) in parts.items():
+        for a, part in parts.items():
+            lines = part[0]
             j = 0
             for raw in lines:
                 f.write(raw + '\n')
@@ -81,7 +152,7 @@ def write(path, parts):
             by_ats[a] = {'boards': len(lines), 'jobs': j}
             boards += len(lines)
             jobs += j
-        ts = {a: t for a, (_, t) in parts.items()}
+        ts = {a: part[1] for a, part in parts.items()}
         end = {'_end': True, 'built_at': min(ts.values(), key=parse_ts), 'built_at_by_ats': ts, 'ats': list(parts),
                'boards': boards, 'jobs': jobs, 'by_ats': by_ats}
         f.write(json.dumps(end) + '\n')
@@ -97,13 +168,18 @@ def main(argv=None):
     p.add_argument('--last-workday', type=int, default=0)
     p.add_argument('--shrink-pct', type=int, default=60)
     p.add_argument('--max-old-age-h', type=float, default=168)
+    p.add_argument('--per-board', default='', help='comma-separated platforms merged board by board')
+    p.add_argument('--max-board-age-h', type=float, default=168)
+    p.add_argument('--last-read-out', default='', help='write {"ats:token": read_at} of the per-board platforms here')
     a = p.parse_args(argv)
     new = read(a.new)
     if new[1] is None:
         print(json.dumps({'error': 'fresh file incomplete or unreadable'}))
         return 2
     old = read(a.old) if a.old else ({}, None)
-    parts, fresh, kept, refused = merge(new, old, a.min_boards, a.last_workday, a.shrink_pct, a.max_old_age_h)
+    per_board = tuple(x for x in a.per_board.split(',') if x)
+    parts, fresh, kept, refused = merge(new, old, a.min_boards, a.last_workday, a.shrink_pct, a.max_old_age_h,
+                                        per_board=per_board, max_board_age_h=a.max_board_age_h)
     summary = {'fresh': fresh, 'kept': kept, 'refused': refused,
                'new_by_ats': {k: len(v) for k, v in new[0].items()},
                'new_rate_limited': {k: v.get('rate_limited', 0) for k, v in new[1].get('by_ats', {}).items()}}
@@ -111,6 +187,16 @@ def main(argv=None):
         print(json.dumps(summary))
         return 1
     end = write(a.out, parts)
+    summary['per_board'] = {k: part[2] for k, part in parts.items() if len(part) > 2}
+    if a.last_read_out:
+        last = {}
+        for k, part in parts.items():
+            if len(part) > 2:
+                for raw in part[0]:
+                    tok, ra = line_info(raw)
+                    last[f'{k}:{tok}'] = ra
+        with open(a.last_read_out, 'w', encoding='utf-8') as f:
+            json.dump(last, f)
     summary.update({'boards': end['boards'], 'jobs': end['jobs'], 'by_ats': end['by_ats'], 'built_at_by_ats': end['built_at_by_ats']})
     print(json.dumps(summary))
     return 0

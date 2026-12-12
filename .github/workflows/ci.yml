@@ -19,6 +19,7 @@ jobs:
       - name: Jobs index publisher tests
         run: |
           python3 scripts/jobs_index/test_publish_release.py
+          (cd scripts/jobs_index && python3 -m unittest -q test_merge_boards_file)
           node --test scripts/jobs_index/tests/*.test.mjs
       - name: Tenders index builder + publisher tests
         run: |
