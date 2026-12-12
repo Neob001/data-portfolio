@@ -238,10 +238,20 @@ Shrink guard (2026-11-21): a local run that reads < 60% of the boards of the las
 window or outage never replaces a good file (`WORKDAY_FORCE_PUSH=1` overrides). The scheduled task skips Saturdays
 (Workday weekly maintenance, Friday ~23:00-03:00 Pacific = Saturday 07:00-11:00 UTC).
 
+**Rolling Workday read (since 2026-12-12, owner OK "merge workday-slow-read").** Workday's bot protection refuses most
+of the Mac's requests since 2026-12-02, so one run reads about 550-850 of ~4,800 sites. `merge_boards_file.py
+--per-board workday` therefore merges Workday site by site: a site read today replaces its old copy, a site not reached
+keeps its last read for up to 168 h (`--max-board-age-h`), a site that answered with no open job is dropped. Every line
+carries its own `read_at`; the cloud build skips a line older than 168 h (`boards_from.old_boards` in the build report).
+`last_read.json` in the cache folder feeds `--last-read`, so the next run starts with the sites read longest ago. The
+result line shows it as `workday:N-read-today/M-carried/oldest-Hh`. Before this, the merge kept or dropped Workday as a
+whole and each day's fresh sites replaced the day before (index fell to 488,352 jobs on 12-08). A slower pace was tested
+and is worse (5 sites in 30 min: every refusal pauses the queue). The refusals are not worked around.
+
 **Scheduler (since 2026-11-30, owner OK): macOS launchd, not a Claude scheduled task.** The Claude task only ran with the
 Mac awake and the app open at 17:00 JST, and its session ended right after starting the script, so missed runs went
 unnoticed (no push 11-21..25 and 11-27..29; builds 11-28/29 timed out). `scripts/jobs_index/install_launchd.sh` installs
 `~/Library/LaunchAgents/com.factpipe.workday-local.plist`: 13:00 and 17:00 local time daily (a missed time runs once
-after wake), `workday_local.sh --if-due` (skips when pushed < 20 h ago and in Workday's Saturday 06:30-11:30 UTC
+after wake), `workday_local.sh --if-due` (skips when pushed < 12 h ago, `IF_DUE_MIN_H`, and in Workday's Saturday 06:30-11:30 UTC
 maintenance window). Every result line is appended with a UTC timestamp to `~/Library/Caches/factpipe-workday/history.log`.
 `install_launchd.sh --remove` uninstalls it.
