@@ -61,3 +61,14 @@ the leader is now cheap, reliable and well rated.
 Excluded outright: Reddit (trudax/reddit-scraper-lite 7,037 users, 93% failed) = Tier C; lukaskrivka/google-sheets (login);
 traffic generator and video downloader (abuse / copyright); apify/web-fetch (Apify's own).
 The pattern: incumbents break because the target site blocks bots. A replacement that does not evade those blocks fails more often, not less.
+
+## Correction 2026-12-13: the Shopify row above mixed two pools (Store API re-read 12-13)
+| Pool | Actors (real users 30d, price per 1,000) |
+|---|---|
+| Shopify **products** of a given store | trovevault 186 ($0.90), autofacts 185 ($1.00), yck69 64 ($2.00), clearpath shop-by-shopify 44 ($2.49): about 480 users |
+| Shopify **store lists / leads** | pnda 247 ($5), insanedev 216 ($5.50), clearpath store-leads 209 ($5.99), zaver 67, bulkleads 52, storeinspect 48: about 840 users |
+The two "$5" Actors named on day 0 (pnda, clearpath) sell store lists, not products. Consequences:
+- A products Actor at the sprint floor of $5 per 1,000 would cost 2 to 5 times the pool's going price, in a pool of about 480 users with no reliability gap to use (only autofacts fails often).
+- A store-list Actor needs a new index of Shopify stores and its value is contact data (personal e-mail risk): excluded by the sprint rules (no new indexes) and Tier C.
+- Our own launches into small pools: companies-by-technology 2 users in 25 days, government-tenders-api 0 in 10 days, jobs-bulk-feed 1 in 40 days; Jobs Feed 253 users. Earliest go-live would be about 12-18 (build, 48 h staging, owner approval), 5 days before the day-20 gate and in the Christmas weeks.
+Verdict (decision delegated by the owner 12-13, principle "substantial revenue"): not built. Expected result by day 30 is a handful of users and a few dollars.
