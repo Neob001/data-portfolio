@@ -22,9 +22,9 @@
       "launched_at": "2026-09-11T08:35:36Z",
       "last_fix_date": "2026-09-15",
       "kpis": {
-        "totalRuns": 244,
+        "totalRuns": 253,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_started_at": "2026-09-10T16:46:05Z",
       "staging_validated": true,
@@ -78,9 +78,9 @@
       "launched_at": "2026-09-11T08:35:36Z",
       "last_fix_date": "2026-09-15",
       "kpis": {
-        "totalRuns": 243,
+        "totalRuns": 252,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_started_at": "2026-09-10T16:46:05Z",
       "staging_validated": true,
@@ -136,7 +136,7 @@
       "kpis": {
         "totalRuns": 113,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "notes": "Keyless by default: owner's CH key set as secret env var COMPANIES_HOUSE_API_KEY (shared 600 req/5min quota; revisit if volume grows). Customers may bring their own key. Officers/PSC variant still requires owner legal approval (L1).",
       "staging_started_at": "2026-09-10T16:46:05Z",
@@ -190,7 +190,7 @@
       "kpis": {
         "totalRuns": 79,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -245,7 +245,7 @@
       "kpis": {
         "totalRuns": 78,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -301,7 +301,7 @@
       "kpis": {
         "totalRuns": 78,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -359,7 +359,7 @@
       "kpis": {
         "totalRuns": 131,
         "totalUsers30Days": 2,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -409,7 +409,7 @@
       "kpis": {
         "totalRuns": 77,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -459,7 +459,7 @@
       "kpis": {
         "totalRuns": 74,
         "totalUsers30Days": 0,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -510,7 +510,7 @@
       "kpis": {
         "totalRuns": 72,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -563,7 +563,7 @@
       "kpis": {
         "totalRuns": 72,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "staging_validated": true,
       "monetization_configured": true,
@@ -616,7 +616,7 @@
       "kpis": {
         "totalRuns": 74,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "ECB Exchange Rates API — Official Euro FX Rates, History",
@@ -667,7 +667,7 @@
       "kpis": {
         "totalRuns": 74,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Email Security Checker — SPF, DKIM, DMARC & MX Audit",
@@ -718,7 +718,7 @@
       "kpis": {
         "totalRuns": 70,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "EU VAT Validation API — VIES VAT Number Checker (Bulk)",
@@ -769,7 +769,7 @@
       "kpis": {
         "totalRuns": 84,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Lighthouse & Core Web Vitals Checker API — Bulk PageSpeed",
@@ -821,7 +821,7 @@
       "kpis": {
         "totalRuns": 99,
         "totalUsers30Days": 0,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "SAM.gov Contract Opportunities Scraper — Federal Bids API",
@@ -873,7 +873,7 @@
       "kpis": {
         "totalRuns": 69,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "DNS Records Lookup API — Bulk A, MX, TXT, NS, CNAME & CAA",
@@ -925,7 +925,7 @@
       "kpis": {
         "totalRuns": 67,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "France Company Lookup API — SIREN, SIRET & Sirene Data",
@@ -972,7 +972,7 @@
       "kpis": {
         "totalRuns": 72,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Broken Link Checker — Find 404s & Dead Links on Any Website",
@@ -1026,7 +1026,7 @@
       "kpis": {
         "totalRuns": 7,
         "totalUsers30Days": 0,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "News Monitor — Company News & Adverse Media (GDELT)",
@@ -1071,7 +1071,7 @@
       "kpis": {
         "totalRuns": 78,
         "totalUsers30Days": 0,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Website Screenshot API — Bulk Full-Page Screenshots",
@@ -1126,9 +1126,9 @@
       "launched_at": "2026-09-25T09:27:05Z",
       "last_fix_date": null,
       "kpis": {
-        "totalRuns": 3575,
-        "totalUsers30Days": 250,
-        "asOf": "2026-12-09"
+        "totalRuns": 3889,
+        "totalUsers30Days": 253,
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Jobs Feed API — Workday, Greenhouse, Lever & Ashby Jobs",
@@ -1214,7 +1214,7 @@
       "kpis": {
         "totalRuns": 86,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Remote Jobs API — Remote & Work-From-Home Jobs Feed",
@@ -1264,9 +1264,9 @@
       "launched_at": "2026-09-27T08:03:41Z",
       "last_fix_date": null,
       "kpis": {
-        "totalRuns": 117,
+        "totalRuns": 122,
         "totalUsers30Days": 2,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Greenhouse, Lever, Ashby & Workday Jobs Scraper API",
@@ -1316,9 +1316,9 @@
       "launched_at": "2026-09-27T08:26:39Z",
       "last_fix_date": null,
       "kpis": {
-        "totalRuns": 75,
-        "totalUsers30Days": 2,
-        "asOf": "2026-12-09"
+        "totalRuns": 76,
+        "totalUsers30Days": 1,
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Companies Hiring — Hiring Signals & Sales Leads by Role",
@@ -1370,7 +1370,7 @@
       "kpis": {
         "totalRuns": 66,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Tech Stack Detector — Wappalyzer Alternative for Any Website",
@@ -1422,7 +1422,7 @@
       "kpis": {
         "totalRuns": 51,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Greenhouse Jobs API — Search All Greenhouse Job Boards",
@@ -1474,7 +1474,7 @@
       "kpis": {
         "totalRuns": 51,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Lever Jobs API — Search All Lever Job Postings",
@@ -1526,7 +1526,7 @@
       "kpis": {
         "totalRuns": 57,
         "totalUsers30Days": 0,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Ashby Jobs API — Search All Ashby Job Boards",
@@ -1578,7 +1578,7 @@
       "kpis": {
         "totalRuns": 54,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Workday Jobs API — Search Workday Career Sites",
@@ -1628,9 +1628,9 @@
       "launched_at": "2026-11-16T04:54:20Z",
       "last_fix_date": null,
       "kpis": {
-        "totalRuns": 17,
+        "totalRuns": 18,
         "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Bulk Job Postings Feed — All New Jobs Daily",
@@ -1677,9 +1677,9 @@
       "launched_at": "2026-11-16T04:54:20Z",
       "last_fix_date": null,
       "kpis": {
-        "totalRuns": 15,
-        "totalUsers30Days": 2,
-        "asOf": "2026-12-09"
+        "totalRuns": 16,
+        "totalUsers30Days": 1,
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Expired Jobs Checker — Is This Job Posting Still Open?",
@@ -1722,9 +1722,9 @@
       "pricing_rationale": "STRATEGY_2026-11-16 opportunity B: technographics from job posts sells at ~$13-20 per 1k companies on comparable plans (TheirStack ~$4.50-98/1k by plan); $15/1k with Store tiers -10/-20/-30%. Also offered as the Jobs Feed mode once its pricing has company-result.",
       "last_fix_date": null,
       "kpis": {
-        "totalRuns": 11,
-        "totalUsers30Days": 1,
-        "asOf": "2026-12-09"
+        "totalRuns": 13,
+        "totalUsers30Days": 2,
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Companies by Technology — Technographics from Job Posts",
@@ -1772,7 +1772,7 @@
       "kpis": {
         "totalRuns": 2,
         "totalUsers30Days": 0,
-        "asOf": "2026-12-09"
+        "asOf": "2026-12-13"
       },
       "listing": {
         "title": "Government Tenders API — Global Public Procurement Data",
