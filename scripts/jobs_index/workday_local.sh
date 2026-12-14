@@ -80,9 +80,9 @@ LAST_READ="$WORK/last_read.json"
 ORDER_ARGS=(); [[ -r "$LAST_READ" && -z "${WORKDAY_LIMIT:-}" ]] && ORDER_ARGS=(--last-read "$LAST_READ")
 # Large sites first and to full depth (owner decision 2026-12-14): the 844 sites that had 200+ jobs on 2026-12-01
 # (workday_large_sites.json, 66% of Workday's jobs) were stored at 33-49% of that count, because paging stopped after
-# 90 s per site and a refused request threw the whole site read away. They are now read first, to the 500-job cap or
-# the site's end, and a refused request keeps the pages already read (the site waits for the queue's pause and asks
-# again). Workers, request gap, pauses and back-off are unchanged. A large site with a full read younger than
+# 90 s per site and a refused request threw the whole site read away. They are now read first, in 90 s stretches to
+# the 500-job cap or the site's end, and a refused request keeps the pages already read (the site waits for the
+# queue's pause and asks again). Workers, request gap, pauses and back-off are unchanged. A large site with a full read younger than
 # WORKDAY_LARGE_REFRESH_H (144 h = one day before the 7-day carry ends) waits behind the other sites.
 LARGE="$WORK/src/scripts/jobs_index/workday_large_sites.json"
 LARGE_ARGS=(); LARGE_MERGE=()

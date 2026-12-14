@@ -114,9 +114,10 @@ const { values: args } = parseArgs({
     'last-read': { type: 'string', default: '' },
     // Large Workday sites first and to full depth (owner decision 2026-12-14). JSON { sites: { "<token>": jobs } }
     // (workday_large_sites.json: sites with 200+ jobs in the full read of 2026-12-01). These sites are read before the
-    // others, are not stopped by --workday-site-budget-s, and keep the pages they have when a request is refused
-    // (see keepPages). A large site whose stored copy is a full read younger than --workday-large-refresh-h waits
-    // behind the other sites, otherwise the other sites would never be read. Pace, pauses and back-off are unchanged.
+    // others, go on after --workday-site-budget-s (a new stretch, started only when no pause is running), and keep the
+    // pages they have when a request is refused (see keepPages). A large site whose stored copy is a full read younger
+    // than --workday-large-refresh-h waits behind the other sites, otherwise the other sites would never be read.
+    // Pace, pauses and back-off are unchanged.
     'workday-large': { type: 'string', default: '' },
     'workday-large-refresh-h': { type: 'string', default: '144' },
     'workday-workers': { type: 'string', default: '0' },
@@ -340,21 +341,27 @@ export function largeFirst(list, large, fullRead = {}, { refreshH = 144, now = D
 /** What feed.js reads as the end of a Workday site's list (a short page): the pages read before it are kept. */
 const END_OF_LIST = { total: 0, jobPostings: [] };
 
+const stretchStart = new WeakMap(); // site -> when its current stretch began (absent: none running)
 /**
  * Wrap one large Workday site's request function so that a refused request (HTTP 429 after the usual retries) does
- * not throw away the pages already read. Nothing about the pace changes, and the queue's pause binds more than
- * before: every request of the site first waits until no pause is running (waitForPause), where a small site only
- * waits before its first request. A refusal is reported with onRefused (the queue counts it, pauses and slows down
- * exactly as for any other site); the same request is then sent again through the same pacer, at most maxRetries
- * times in a row (the rule a refused board has). When it is still refused, or over() says the queue has ended (time
- * budget, circuit breaker), the site stops: `site.gaveUp` is set, a list request returns END_OF_LIST when at least
- * one page was read (isPage), otherwise the error is thrown with `counted: true` (already counted, not put back in
- * the queue). site = { pages, refused, gaveUp } is updated in place.
+ * not throw away the pages already read. Nothing about the pace changes: the site's read is a row of stretches of at
+ * most stretchMs (the per-site time limit every site has, 90 s), and a stretch is to the queue what one site read was
+ * before. It starts only when no pause is running (waitForPause), it may finish while a pause runs, and a refused
+ * request ends it. The difference is that the next stretch goes on at the page where the last one stopped.
+ * A refusal is reported with onRefused (the queue counts it, pauses and slows down exactly as for any other site);
+ * the same request is then sent again through the same pacer, at most maxRetries times in a row (the rule a refused
+ * board has). When it is still refused, or over() says the queue has ended (time budget, circuit breaker), the site
+ * stops: `site.gaveUp` is set, a list request returns END_OF_LIST when at least one page was read (isPage), otherwise
+ * the error is thrown with `counted: true` (already counted, not put back in the queue).
+ * site = { pages, refused, gaveUp } is updated in place. stretchMs 0 = wait for the pause before every request.
  */
-export function keepPages(fn, site, { onRefused, waitForPause, over, maxRetries, isPage = false }) {
+export function keepPages(fn, site, { onRefused, waitForPause, over, maxRetries, isPage = false, stretchMs = 0, now = Date.now }) {
   return async (url, opts) => {
     for (let again = 0; ; again += 1) {
-      await waitForPause();
+      if (!stretchStart.has(site) || now() - stretchStart.get(site) >= stretchMs) {
+        await waitForPause();
+        stretchStart.set(site, now());
+      }
       if (isPage && site.pages > 0 && over()) { site.gaveUp = true; return END_OF_LIST; }
       try {
         const r = await fn(url, opts);
@@ -364,6 +371,7 @@ export function keepPages(fn, site, { onRefused, waitForPause, over, maxRetries,
         if (e?.status !== 429) throw e;
         onRefused(e);
         site.refused += 1;
+        stretchStart.delete(site); // the refusal ended this stretch
         if (again >= maxRetries || over()) {
           site.gaveUp = true;
           if (isPage && site.pages > 0) return END_OF_LIST;
@@ -795,11 +803,12 @@ async function main() {
         const board = { ats: b.ats, token: b.token, ...(b.region ? { region: b.region } : {}) };
         const s = stats.by_ats[ats] || (stats.by_ats[ats] = { boards: 0, jobs: 0, failed: 0 });
         const bt0 = Date.now();
-        // A large Workday site: no per-site time limit, and a refused request keeps the pages read so far (keepPages).
+        // A large Workday site: read in stretches of the per-site time limit until its cap or end, and a refused request
+        // keeps the pages read so far (keepPages).
         const site = ats === 'workday' && wdCfg.large?.has(b.token) ? { pages: 0, refused: 0, gaveUp: false } : null;
         // (fetchText reads only robots.txt here: rule R1 is unchanged, no page is asked for before robots.txt answered 2xx.)
         const keep = (fn, isPage) => keepPages(fn, site, { onRefused: (e) => refused(isPage ? e : Object.assign(e, { robots: true }), s),
-          waitForPause, over: queueOver, maxRetries: RATE_LIMIT.retriesPerBoard, isPage });
+          waitForPause, over: queueOver, maxRetries: RATE_LIMIT.retriesPerBoard, isPage, stretchMs: wdCfg.siteBudgetMs });
         const largeStat = (k) => { if (site) { const L = (s.large ||= { full: 0, cut_short: 0, failed: 0, refusals_waited_out: 0 }); L[k] += 1; L.refusals_waited_out += site.refused - (site.gaveUp ? 1 : 0); } };
         try {
           // robots.txt is fetched once per host (shared cache across workers): count it for the board that needed it.
@@ -847,7 +856,10 @@ async function main() {
           await addLock;
           if (jobs.length) { stats.ok += 1; s.boards += 1; s.jobs += jobs.length; } else { stats.empty += 1; }
           largeStat(meta?.full ? 'full' : 'cut_short');
-          ok429();
+          // A large site that stopped on refusals is stored with the pages it has, but it is no sign that Workday answers
+          // again: like a refused board before, it neither ends the row of pauses (they keep doubling) nor counts
+          // towards speeding up.
+          if (!site?.gaveUp) ok429();
         } catch (e) {
           largeStat('failed');
           if (e.status === 429) {

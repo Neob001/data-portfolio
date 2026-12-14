@@ -258,12 +258,14 @@ away (on 12-13 only 31% of the attempts on these sites stored anything). `workda
   read younger than `--workday-large-refresh-h` (144 h, one day before the 7-day carry ends). Without that rule the
   large group, which needs about five of the six runs a week, would be first in every run and the other sites would
   never be read.
-- Depth: a large site has no 90 s limit. It is paged to the 500-job cap (`--workday-max-jobs`, unchanged) or to its
-  end. When a request is refused (`keepPages`), the refusal is counted and pauses the queue as for any site; this site
-  waits for the pause and sends the same request again through the same pacer, at most twice in a row
-  (`retriesPerBoard`). Still refused, or the run's 150 min are over: the site keeps the pages it has. While the queue
-  is paused, a large site sends no further page either (a small site only waits before its first request), so a
-  pause stays a pause now that sites are in flight for minutes.
+- Depth: a large site is read in stretches of at most 90 s (`--workday-site-budget-s`, the limit every site has) until
+  the 500-job cap (`--workday-max-jobs`, unchanged) or its end. A stretch is to the queue what one site read was
+  before: it starts only when no pause is running, it may finish while a pause runs, and a refused request ends it.
+  The next stretch goes on at the page where the last one stopped (`keepPages`). A refusal is counted and pauses the
+  queue as for any site; this site waits for the pause and sends the same request again through the same pacer, at
+  most twice in a row (`retriesPerBoard`). Still refused, or the run's 150 min are over: the site keeps the pages it
+  has. A site that stopped on refusals does not end the row of pauses (they keep doubling until a site is read
+  without stopping on a refusal), exactly as a refused site before.
 - Every Workday line is written with `"full": true` (site's end or cap reached) or `"full": false` (cut short).
   `merge_boards_file.py` does not let a `"full": false` read replace a stored copy that has more jobs and is <= 168 h
   old; the deeper copy keeps its own `read_at` and still expires on time. `last_read.json` then holds the time of

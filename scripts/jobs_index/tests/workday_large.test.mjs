@@ -99,6 +99,29 @@ test('keepPages: the queue is over (time budget, circuit breaker) -> no further 
   assert.equal(h.log.calls, 2);
 });
 
+test('keepPages: a pause is waited for at the start of each 90 s stretch and after a refusal, as a site start was before', async () => {
+  let t = 0;
+  const log = { waits: 0, refused: 0 };
+  const site = { pages: 0, refused: 0, gaveUp: false };
+  const script = ['ok', 'ok', 'ok', 429, 'ok', 'ok'];
+  let i = 0;
+  const fn = async () => { const step = script[i]; i += 1; t += 20000; if (step === 429) throw err429(); return { total: 500, jobPostings: [] }; };
+  const page = keepPages(fn, site, { onRefused: () => { log.refused += 1; }, waitForPause: async () => { log.waits += 1; },
+    over: () => false, maxRetries: 2, isPage: true, stretchMs: 90000, now: () => t });
+  await page('u'); // t 0: the site starts -> waits for a running pause
+  assert.equal(log.waits, 1);
+  await page('u'); await page('u'); // 20 s and 40 s into the stretch: no wait, like a site in flight
+  assert.equal(log.waits, 1);
+  await page('u'); // 60 s: refused -> the stretch ends, the retry waits for the pause, then succeeds
+  assert.deepEqual([log.waits, log.refused, site.pages], [2, 1, 4]);
+  await page('u'); // 20 s into the new stretch
+  assert.equal(log.waits, 2);
+  t += 90000; // the stretch is over
+  await page('u');
+  assert.equal(log.waits, 3);
+  assert.equal(site.gaveUp, false);
+});
+
 test('keepPages: other errors pass through untouched', async () => {
   const h = harness([Object.assign(new Error('HTTP 404'), { status: 404 })]);
   await assert.rejects(h.wrapped('u'), (e) => e.status === 404 && e.counted === undefined);
