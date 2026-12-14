@@ -248,6 +248,35 @@ result line shows it as `workday:N-read-today/M-carried/oldest-Hh`. Before this,
 whole and each day's fresh sites replaced the day before (index fell to 488,352 jobs on 12-08). A slower pace was tested
 and is worse (5 sites in 30 min: every refusal pauses the queue). The refusals are not worked around.
 
+**Large sites first, to full depth (owner decision 2026-12-14).** Site count overstated the recovery: the 844 sites that
+had 200+ jobs in the full read of 2026-12-01 hold 66% of Workday's jobs (333,017 of 501,970), and they were stored at
+33-49% of that count. Two causes: paging stopped after 90 s per site, and one refused request threw the whole site read
+away (on 12-13 only 31% of the attempts on these sites stored anything). `workday_large_sites.json` is the committed list
+(token -> jobs on 12-01); `workday_local.sh` passes it as `--workday-large`:
+- Order (`largeFirst`): large sites that are due, oldest read first and never-read before all; then every other site,
+  oldest first as before; then large sites that are not due. A large site is not due while its stored copy is a full
+  read younger than `--workday-large-refresh-h` (144 h, one day before the 7-day carry ends). Without that rule the
+  large group, which needs about five of the six runs a week, would be first in every run and the other sites would
+  never be read.
+- Depth: a large site has no 90 s limit. It is paged to the 500-job cap (`--workday-max-jobs`, unchanged) or to its
+  end. When a request is refused (`keepPages`), the refusal is counted and pauses the queue as for any site; this site
+  waits for the pause and sends the same request again through the same pacer, at most twice in a row
+  (`retriesPerBoard`). Still refused, or the run's 150 min are over: the site keeps the pages it has. While the queue
+  is paused, a large site sends no further page either (a small site only waits before its first request), so a
+  pause stays a pause now that sites are in flight for minutes.
+- Every Workday line is written with `"full": true` (site's end or cap reached) or `"full": false` (cut short).
+  `merge_boards_file.py` does not let a `"full": false` read replace a stored copy that has more jobs and is <= 168 h
+  old; the deeper copy keeps its own `read_at` and still expires on time. `last_read.json` then holds the time of
+  today's attempt for that site, and the stored full reads under `_full` (what "due" is decided from).
+- Unchanged, on purpose: 10 sites in flight, the gap between requests, the pauses and the back-off after a refusal,
+  the HTTP client and headers, robots.txt rule R1. Nothing here gets around Workday's bot protection; `rate-limited
+  {"workday":N}` counts every refused request as before (one per request that failed after its retries).
+- The result line adds `large:S-of-844-sites/J-of-333017-jobs/F-full/K-deeper-kept` (what the pushed file holds of the
+  large group; K = cut-short reads that did not replace a deeper copy today). Per-run detail is in
+  `build_report.json` -> `by_ats.workday.large` (`full`, `cut_short`, `failed`, `refusals_waited_out`).
+- Limits: the list is the state of 2026-12-01. A site that grew past 200 jobs since is read as a small site (90 s);
+  regenerate the list from a full read when one exists again. The cloud build does not pass `--workday-large`.
+
 **Scheduler (since 2026-11-30, owner OK): macOS launchd, not a Claude scheduled task.** The Claude task only ran with the
 Mac awake and the app open at 17:00 JST, and its session ended right after starting the script, so missed runs went
 unnoticed (no push 11-21..25 and 11-27..29; builds 11-28/29 timed out). `scripts/jobs_index/install_launchd.sh` installs

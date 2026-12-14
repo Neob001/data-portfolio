@@ -58,7 +58,7 @@ import { execFile } from 'node:child_process';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../actors/ats-jobs-feed/src');
-const { fetchBoard, compactDetail, readJobPages } = await import(join(SRC, 'feed.js'));
+const { fetchBoard, compactDetail, readJobPages, WORKDAY } = await import(join(SRC, 'feed.js'));
 const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API } = await import(join(SRC, 'core/transform.js'));
 const { robotsVerdict } = await import(join(SRC, 'core/robots.js'));
 const { IndexWriter } = await import(join(SRC, 'index_writer.js'));
@@ -112,6 +112,13 @@ const { values: args } = parseArgs({
     // are read oldest first, never-read ones before all, so a run that cannot finish the list continues where the
     // previous days stopped instead of re-reading the same sites.
     'last-read': { type: 'string', default: '' },
+    // Large Workday sites first and to full depth (owner decision 2026-12-14). JSON { sites: { "<token>": jobs } }
+    // (workday_large_sites.json: sites with 200+ jobs in the full read of 2026-12-01). These sites are read before the
+    // others, are not stopped by --workday-site-budget-s, and keep the pages they have when a request is refused
+    // (see keepPages). A large site whose stored copy is a full read younger than --workday-large-refresh-h waits
+    // behind the other sites, otherwise the other sites would never be read. Pace, pauses and back-off are unchanged.
+    'workday-large': { type: 'string', default: '' },
+    'workday-large-refresh-h': { type: 'string', default: '144' },
     'workday-workers': { type: 'string', default: '0' },
     'workday-gap-ms': { type: 'string', default: '0' },
     'personio-budget-min': { type: 'string', default: '45' }, // stop starting Personio boards after this long
@@ -309,6 +316,62 @@ function rotateDaily(list, now = new Date()) {
 export function oldestFirst(list, lastRead = {}) {
   const t = (b) => Date.parse(lastRead[`${b.ats}:${b.token}`] || 0) || 0;
   return list.map((b, i) => [t(b), i, b]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map((x) => x[2]);
+}
+
+/**
+ * Workday read order with a list of large sites (Set of tokens): large sites that are due first, then every other
+ * site, then large sites that are not due; each group keeps the order of `list` (pass it through oldestFirst).
+ * A large site is due unless `fullRead` ({ "<ats>:<token>": ISO time of its stored full read }) names a read younger
+ * than refreshH hours. A site stored cut short, or never read, is always due.
+ */
+export function largeFirst(list, large, fullRead = {}, { refreshH = 144, now = Date.now() } = {}) {
+  if (!large?.size) return list;
+  const due = [];
+  const rest = [];
+  const later = [];
+  for (const b of list) {
+    if (!large.has(b.token)) { rest.push(b); continue; }
+    const t = Date.parse(fullRead?.[`${b.ats}:${b.token}`] || 0) || 0;
+    (now - t >= refreshH * 3600000 ? due : later).push(b);
+  }
+  return [...due, ...rest, ...later];
+}
+
+/** What feed.js reads as the end of a Workday site's list (a short page): the pages read before it are kept. */
+const END_OF_LIST = { total: 0, jobPostings: [] };
+
+/**
+ * Wrap one large Workday site's request function so that a refused request (HTTP 429 after the usual retries) does
+ * not throw away the pages already read. Nothing about the pace changes, and the queue's pause binds more than
+ * before: every request of the site first waits until no pause is running (waitForPause), where a small site only
+ * waits before its first request. A refusal is reported with onRefused (the queue counts it, pauses and slows down
+ * exactly as for any other site); the same request is then sent again through the same pacer, at most maxRetries
+ * times in a row (the rule a refused board has). When it is still refused, or over() says the queue has ended (time
+ * budget, circuit breaker), the site stops: `site.gaveUp` is set, a list request returns END_OF_LIST when at least
+ * one page was read (isPage), otherwise the error is thrown with `counted: true` (already counted, not put back in
+ * the queue). site = { pages, refused, gaveUp } is updated in place.
+ */
+export function keepPages(fn, site, { onRefused, waitForPause, over, maxRetries, isPage = false }) {
+  return async (url, opts) => {
+    for (let again = 0; ; again += 1) {
+      await waitForPause();
+      if (isPage && site.pages > 0 && over()) { site.gaveUp = true; return END_OF_LIST; }
+      try {
+        const r = await fn(url, opts);
+        if (isPage) site.pages += 1;
+        return r;
+      } catch (e) {
+        if (e?.status !== 429) throw e;
+        onRefused(e);
+        site.refused += 1;
+        if (again >= maxRetries || over()) {
+          site.gaveUp = true;
+          if (isPage && site.pages > 0) return END_OF_LIST;
+          throw Object.assign(e, { counted: true });
+        }
+      }
+    }
+  };
 }
 
 function pacer(gapMs) {
@@ -527,9 +590,11 @@ async function main() {
     const done = new Promise((res, rej) => { gz.pipe(createWriteStream(args['emit-boards'])).on('finish', res).on('error', rej); });
     emit = { gz, done, boards: 0, jobs: 0, empty: [] };
     const add = writer.addBoard.bind(writer);
-    writer.addBoard = async (board, name, jobs) => {
+    // meta (Workday: { full: true|false } = read to the site's end or its job cap, or cut short) goes before `board`,
+    // where merge_boards_file.py reads it without parsing the jobs.
+    writer.addBoard = async (board, name, jobs, meta = null) => {
       if (jobs?.length) {
-        if (!emit.gz.write(`${JSON.stringify({ read_at: new Date().toISOString(), board, name, jobs })}\n`)) await new Promise((r) => emit.gz.once('drain', r));
+        if (!emit.gz.write(`${JSON.stringify({ read_at: new Date().toISOString(), ...(meta || {}), board, name, jobs })}\n`)) await new Promise((r) => emit.gz.once('drain', r));
         emit.boards += 1;
         emit.jobs += jobs.length;
       } else if (board?.ats && board.token) emit.empty.push(`${board.ats}:${board.token}`); // read fine, no open job: not carried over
@@ -550,10 +615,26 @@ async function main() {
   const queues = new Map();
   for (const b of boards) (queues.get(b.ats) || queues.set(b.ats, []).get(b.ats)).push(b);
   for (const a of ['workday', ...FEED_ATS]) if (queues.has(a)) queues.set(a, rotateDaily(queues.get(a)));
-  if (args['last-read'] && queues.has('workday')) {
+  let wdLarge = null; // Set of tokens (--workday-large)
+  if (args['workday-large']) {
+    try { wdLarge = new Set(Object.keys(JSON.parse(await readFile(args['workday-large'], 'utf8')).sites || {})); } catch (e) { console.error(`--workday-large ${args['workday-large']} not used (${e.message})`); }
+    if (wdLarge && !wdLarge.size) wdLarge = null;
+  }
+  if ((args['last-read'] || wdLarge) && queues.has('workday')) {
     let last = {};
-    try { last = JSON.parse(await readFile(args['last-read'], 'utf8')); } catch (e) { console.error(`--last-read ${args['last-read']} not used (${e.message})`); }
-    queues.set('workday', oldestFirst(queues.get('workday'), last));
+    if (args['last-read']) {
+      try { last = JSON.parse(await readFile(args['last-read'], 'utf8')); } catch (e) { console.error(`--last-read ${args['last-read']} not used (${e.message})`); }
+    }
+    let q = args['last-read'] ? oldestFirst(queues.get('workday'), last) : queues.get('workday');
+    if (wdLarge) {
+      // last._full: stored full reads (merge_boards_file.py --last-read-out); without it every large site is due.
+      q = largeFirst(q, wdLarge, last._full || {}, { refreshH: Number(args['workday-large-refresh-h']) || 144 });
+      const n = q.filter((b) => wdLarge.has(b.token)).length;
+      let dueN = 0;
+      while (dueN < q.length && wdLarge.has(q[dueN].token)) dueN += 1;
+      console.error(`  workday: ${n} large sites in the list, ${dueN} of them due and first in the queue`);
+    }
+    queues.set('workday', q);
   }
   // JazzHR / Pinpoint: cached state from earlier nights, tonight's JazzHR sitemaps, read order + carry-over.
   const hosted = {};
@@ -603,6 +684,7 @@ async function main() {
     maxJobs: Number(args['workday-max-jobs']) || 300,
     siteBudgetMs: (Number(args['workday-site-budget-s']) || 90) * 1000,
     endsAt: queueEndsAt.workday,
+    large: wdLarge,
   };
   const wdDeadline = { hasTimeFor: () => Date.now() < wdCfg.endsAt };
   const robotsCache = new Map();
@@ -641,6 +723,28 @@ async function main() {
       cooldowns = 0;
       okStreak += 1;
       if (okStreak >= RATE_LIMIT.speedUpAfter && wait.gap() > pol.gapMs) { okStreak = 0; wait.fast(); }
+    };
+    /** A request of this queue was refused (HTTP 429): count it; unless a pause is running, pause the queue and slow the pacing. */
+    const refused = (e, s) => {
+      okStreak = 0;
+      s.rate_limited = (s.rate_limited || 0) + 1;
+      if (e.retryAfterMs > RATE_LIMIT.stopRetryAfterMs) {
+        stopped = true;
+        console.error(`  ${ats}: HTTP 429 with Retry-After ${Math.round(e.retryAfterMs / 1000)} s - stopping this ATS for tonight`);
+      } else if (pauseUntil <= Date.now()) {
+        cooldowns += 1;
+        const base = Math.min(RATE_LIMIT.maxCooldownMs, RATE_LIMIT.firstCooldownMs * 2 ** (cooldowns - 1));
+        pauseUntil = Date.now() + Math.max(base, e.retryAfterMs || 0);
+        const gap = wait.slow();
+        s.cooldowns = (s.cooldowns || 0) + 1;
+        s.gap_ms = gap;
+        console.error(`  ${ats}: HTTP 429 (${e.robots ? 'robots.txt' : 'data'}) - pause ${Math.round((pauseUntil - Date.now()) / 1000)} s, then ${gap} ms between requests`);
+      }
+    };
+    // Large Workday sites (keepPages): the queue is over for them when its time is up or the circuit breaker tripped.
+    const queueOver = () => stopped || cooldowns > RATE_LIMIT.maxCooldowns || Boolean(queueEndsAt[ats] && Date.now() >= queueEndsAt[ats]);
+    const waitForPause = async () => {
+      while (!queueOver() && pauseUntil > Date.now()) await sleep(Math.min(pauseUntil, queueEndsAt[ats] || Infinity) - Date.now());
     };
     await Promise.all(Array.from({ length: pol.workers }, async () => {
       while (next < list.length) {
@@ -691,6 +795,12 @@ async function main() {
         const board = { ats: b.ats, token: b.token, ...(b.region ? { region: b.region } : {}) };
         const s = stats.by_ats[ats] || (stats.by_ats[ats] = { boards: 0, jobs: 0, failed: 0 });
         const bt0 = Date.now();
+        // A large Workday site: no per-site time limit, and a refused request keeps the pages read so far (keepPages).
+        const site = ats === 'workday' && wdCfg.large?.has(b.token) ? { pages: 0, refused: 0, gaveUp: false } : null;
+        // (fetchText reads only robots.txt here: rule R1 is unchanged, no page is asked for before robots.txt answered 2xx.)
+        const keep = (fn, isPage) => keepPages(fn, site, { onRefused: (e) => refused(isPage ? e : Object.assign(e, { robots: true }), s),
+          waitForPause, over: queueOver, maxRetries: RATE_LIMIT.retriesPerBoard, isPage });
+        const largeStat = (k) => { if (site) { const L = (s.large ||= { full: 0, cut_short: 0, failed: 0, refusals_waited_out: 0 }); L[k] += 1; L.refusals_waited_out += site.refused - (site.gaveUp ? 1 : 0); } };
         try {
           // robots.txt is fetched once per host (shared cache across workers): count it for the board that needed it.
           const newHost = ROBOTS_ATS.has(ats) && !robotsCache.has(boardHost(board));
@@ -700,7 +810,8 @@ async function main() {
             ? { fetchText: politeGetText, skipName: true, robotsCache, robotsAgent: ROBOTS_AGENT, feedTimeoutMs: 90000,
               maxDetails: 0, knownDetails: known } // job pages in pass 2, after every board's list
             : ats === 'workday'
-            ? { fetchJson: politeFetchJson, fetchText: politeGetText, skipName: true, maxJobs: wdCfg.maxJobs, budgetMs: wdCfg.siteBudgetMs,
+            ? { fetchJson: site ? keep(politeFetchJson, true) : politeFetchJson, fetchText: site ? keep(politeGetText, false) : politeGetText,
+              skipName: true, maxJobs: wdCfg.maxJobs, budgetMs: site ? Infinity : wdCfg.siteBudgetMs,
               deadline: wdDeadline, robotsCache, robotsAgent: ROBOTS_AGENT }
             : FEED_ATS.has(ats)
               ? { fetchText: politeGetText, skipName: true, robotsCache, robotsAgent: ROBOTS_AGENT, feedTimeoutMs: 90000,
@@ -730,29 +841,23 @@ async function main() {
           // Personio: a position's own <subcompany> stays; otherwise the directory name replaces the token.
           const own = (j) => ats === 'personio' && j.company_name && j.company_name !== String(b.token);
           const jobs = r.jobs.map((j) => ({ ...j, company_name: r.company_name || own(j) ? j.company_name : name }));
-          addLock = addLock.then(() => writer.addBoard(board, name, jobs));
+          // Workday: `full` = read to the site's end or to its job cap (not cut by time, the queue's end or refusals).
+          const meta = ats === 'workday' ? { full: !site?.gaveUp && !(r.truncated && (r.pages || 0) * WORKDAY.pageSize < wdCfg.maxJobs) } : null;
+          addLock = addLock.then(() => writer.addBoard(board, name, jobs, meta));
           await addLock;
           if (jobs.length) { stats.ok += 1; s.boards += 1; s.jobs += jobs.length; } else { stats.empty += 1; }
+          largeStat(meta?.full ? 'full' : 'cut_short');
           ok429();
         } catch (e) {
+          largeStat('failed');
           if (e.status === 429) {
-            okStreak = 0;
-            s.rate_limited = (s.rate_limited || 0) + 1;
-            if (e.retryAfterMs > RATE_LIMIT.stopRetryAfterMs) {
-              stopped = true;
-              console.error(`  ${ats}: HTTP 429 with Retry-After ${Math.round(e.retryAfterMs / 1000)} s - stopping this ATS for tonight`);
-            } else if (pauseUntil <= Date.now()) {
-              cooldowns += 1;
-              const base = Math.min(RATE_LIMIT.maxCooldownMs, RATE_LIMIT.firstCooldownMs * 2 ** (cooldowns - 1));
-              pauseUntil = Date.now() + Math.max(base, e.retryAfterMs || 0);
-              const gap = wait.slow();
-              s.cooldowns = (s.cooldowns || 0) + 1;
-              s.gap_ms = gap;
-              console.error(`  ${ats}: HTTP 429 (${e.robots ? 'robots.txt' : 'data'}) - pause ${Math.round((pauseUntil - Date.now()) / 1000)} s, then ${gap} ms between requests`);
-            }
+            // A large site that gave up: its refusals were counted and waited out in keepPages (feed.js rethrows a
+            // refused robots.txt as a new error, so the site's own flag is what tells). Not put back in the queue.
+            const counted = Boolean(e.counted || site?.gaveUp);
+            if (!counted) refused(e, s);
             const n = (tries.get(b) || 0) + 1;
             tries.set(b, n);
-            if (!stopped && n <= RATE_LIMIT.retriesPerBoard) {
+            if (!stopped && !counted && n <= RATE_LIMIT.retriesPerBoard) {
               list.push(b); // read it again after the pause
               s.requeued = (s.requeued || 0) + 1;
               continue;
@@ -867,7 +972,8 @@ async function main() {
     boards_failed: stats.failed,
     boards_skipped_rate_limited: stats.skipped_rate_limited || 0,
     boards_skipped_budget: stats.skipped_budget || 0,
-    workday_limits: { max_jobs_per_site: wdCfg.maxJobs, site_budget_s: wdCfg.siteBudgetMs / 1000, queue_budget_min: (wdCfg.endsAt - t0) / 60000 },
+    workday_limits: { max_jobs_per_site: wdCfg.maxJobs, site_budget_s: wdCfg.siteBudgetMs / 1000, queue_budget_min: (wdCfg.endsAt - t0) / 60000,
+      large_sites: wdCfg.large ? wdCfg.large.size : 0 },
     queue_budget_min: Object.fromEntries(Object.entries(queueEndsAt).map(([a, at]) => [a, (at - t0) / 60000])),
     boards_skipped_budget_by_ats: stats.skipped_budget_by_ats || {},
     fetch_budget_min: fetchBudgetMin || null,
