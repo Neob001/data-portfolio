@@ -18,7 +18,8 @@ end or its job cap) or "full": false (cut short by time, the end of the run or r
 "full": false does not replace a stored copy that has more jobs and is still young enough: the deeper copy stays with
 its own read_at (it still expires after --max-board-age-h). Lines without the mark (older code) replace as before.
 --last-read-out then names today's attempt for such a site (so it is not first in line again tomorrow) and lists the
-stored full reads under "_full" (build_index.mjs --workday-large: a large site with a young full read is not due).
+stored full reads under "_full" and the last cut-short read of a site under "_cut" (build_index.mjs --workday-large:
+a large site with a young read of either kind is not due; a site stored by older code or never stored is).
 --large-list workday_large_sites.json adds "large" to the summary: how many of those sites and jobs are stored.
 
   merge_boards_file.py --new run.jsonl.gz --old last.jsonl.gz --out merged.jsonl.gz --min-boards 500 [--last-workday N]
@@ -249,7 +250,7 @@ def main(argv=None):
     if large and large.get('stored'):
         summary['large'] = large['stored']
     if a.last_read_out:
-        last, full = {}, {}
+        last, full, cut = {}, {}, {}
         for k, part in parts.items():
             if len(part) > 2:
                 for raw in part[0]:
@@ -258,7 +259,13 @@ def main(argv=None):
                     last[f'{k}:{tok}'] = part[2]['attempts'].get(tok, ra)
                     if full_mark(raw):
                         full[f'{k}:{tok}'] = ra
+                    # The last read that was cut short: the stored one, or today's when the deeper copy was kept.
+                    if tok in part[2]['attempts']:
+                        cut[f'{k}:{tok}'] = part[2]['attempts'][tok]
+                    elif full_mark(raw) is False:
+                        cut[f'{k}:{tok}'] = ra
         last['_full'] = full  # stored full reads (the key is ignored by readers that only look up "<ats>:<token>")
+        last['_cut'] = cut
         with open(a.last_read_out, 'w', encoding='utf-8') as f:
             json.dump(last, f)
     summary.update({'boards': end['boards'], 'jobs': end['jobs'], 'by_ats': end['by_ats'], 'built_at_by_ats': end['built_at_by_ats']})

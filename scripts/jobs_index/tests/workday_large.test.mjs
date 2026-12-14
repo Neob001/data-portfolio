@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { oldestFirst, largeFirst, keepPages } from '../build_index.mjs';
+import { oldestFirst, largeFirst, latestOf, keepPages } from '../build_index.mjs';
 import { fetchBoard } from '../../../actors/ats-jobs-feed/src/feed.js';
 
 const b = (token) => ({ ats: 'workday', token });
@@ -23,6 +23,16 @@ test('largeFirst: due large sites, then the other sites, then large sites with a
     'small-never', 'small-old', 'small-new', // the rest, oldest first as before
     'big-full-young', // full read 30 h ago: waits behind the small sites
   ]);
+});
+
+test('latestOf + largeFirst: a large site cut short yesterday is not due, one read by older code is', () => {
+  const now = Date.parse('2026-12-15T04:00:00Z');
+  const done = latestOf({ 'workday:full': '2026-12-14T09:00:00Z', 'workday:both': '2026-12-08T09:00:00Z' },
+    { 'workday:cut': '2026-12-14T10:00:00Z', 'workday:both': '2026-12-14T10:00:00Z' }, undefined);
+  assert.deepEqual(done, { 'workday:full': '2026-12-14T09:00:00Z', 'workday:both': '2026-12-14T10:00:00Z', 'workday:cut': '2026-12-14T10:00:00Z' });
+  const list = ['full', 'cut', 'both', 'oldcode', 'small'].map((token) => ({ ats: 'workday', token }));
+  const order = largeFirst(list, new Set(['full', 'cut', 'both', 'oldcode']), done, { refreshH: 144, now }).map((b) => b.token);
+  assert.deepEqual(order, ['oldcode', 'small', 'full', 'cut', 'both']);
 });
 
 test('largeFirst: no list or no full reads known', () => {

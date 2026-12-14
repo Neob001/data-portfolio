@@ -222,7 +222,11 @@ class DepthTest(unittest.TestCase):
         self.assertEqual(lr['workday:deep'], '2026-12-02T09:00:00Z')            # today's attempt: not first in line again
         self.assertEqual(lr['_full']['workday:deep'], '2026-12-01T05:00:00Z')   # the stored full read keeps its own time
         self.assertEqual(lr['_full']['workday:shrunk'], '2026-12-02T09:00:00Z')
-        self.assertNotIn('workday:shallow', lr['_full'])                        # stored cut short: still due
+        self.assertNotIn('workday:shallow', lr['_full'])                        # stored cut short: its own list
+        self.assertEqual(lr['_cut']['workday:shallow'], '2026-12-02T09:00:00Z')
+        self.assertEqual(lr['_cut']['workday:deep'], '2026-12-02T09:00:00Z')    # today's cut-short attempt, deeper copy kept
+        self.assertNotIn('workday:shrunk', lr['_cut'])
+        self.assertNotIn('workday:unmarked', lr['_cut'])                        # read by older code: due
         self.assertNotIn('workday:unmarked', lr['_full'])
         by, _ = m.read(out)                                                     # the kept line is written unchanged
         deep = [json.loads(r) for r in by['workday'] if '"deep"' in r][0]

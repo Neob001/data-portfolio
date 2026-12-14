@@ -12,6 +12,6 @@ When asked to check it (health or weekly report), zero-token:
    part (large-sites-first read, owner decision 2026-12-14: the 844 sites with 200+ jobs on 12-01 are read first and to
    the 500-job cap; S and F should grow toward 844 over about a week of runs, J toward ~330,000). Flag it if the last OK is > 48 h old (the build ignores files
    > 168 h old), if boards < 2,000, or if rate-limited is more than a third above the level before the change
-   (564-856 per 150-min run on 12-09..12-13; the owner's stop rule: report, do not tune the pace).
+   (mean 753 per 150-min run on 12-09..12-14, so above 1,004; the trial run of 12-14 had 731; the owner's stop rule: report, do not tune the pace).
    `FAIL ... previous file kept` (shrink guard) after Workday maintenance is expected now and then.
 Rules: never print or copy tokens/keys; never send the owner's e-mail anywhere; code fixes go to a claude/* branch.

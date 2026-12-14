@@ -322,8 +322,10 @@ export function oldestFirst(list, lastRead = {}) {
 /**
  * Workday read order with a list of large sites (Set of tokens): large sites that are due first, then every other
  * site, then large sites that are not due; each group keeps the order of `list` (pass it through oldestFirst).
- * A large site is due unless `fullRead` ({ "<ats>:<token>": ISO time of its stored full read }) names a read younger
- * than refreshH hours. A site stored cut short, or never read, is always due.
+ * A large site is due unless `fullRead` ({ "<ats>:<token>": ISO time }) names a read younger than refreshH hours.
+ * The caller passes the stored full reads and the last cut-short reads (latestOf): a site that was cut short is not
+ * asked again every day, or the large group would fill every run and the other sites would never be read. A site
+ * read by older code (no mark), or never stored, is due.
  */
 export function largeFirst(list, large, fullRead = {}, { refreshH = 144, now = Date.now() } = {}) {
   if (!large?.size) return list;
@@ -336,6 +338,13 @@ export function largeFirst(list, large, fullRead = {}, { refreshH = 144, now = D
     (now - t >= refreshH * 3600000 ? due : later).push(b);
   }
   return [...due, ...rest, ...later];
+}
+
+/** { key: ISO time } maps -> one map with the latest time per key. */
+export function latestOf(...maps) {
+  const out = {};
+  for (const m of maps) for (const [k, v] of Object.entries(m || {})) if (!(Date.parse(out[k]) >= Date.parse(v))) out[k] = v;
+  return out;
 }
 
 /** What feed.js reads as the end of a Workday site's list (a short page): the pages read before it are kept. */
@@ -635,8 +644,9 @@ async function main() {
     }
     let q = args['last-read'] ? oldestFirst(queues.get('workday'), last) : queues.get('workday');
     if (wdLarge) {
-      // last._full: stored full reads (merge_boards_file.py --last-read-out); without it every large site is due.
-      q = largeFirst(q, wdLarge, last._full || {}, { refreshH: Number(args['workday-large-refresh-h']) || 144 });
+      // last._full / last._cut: the stored full reads and the last cut-short reads (merge_boards_file.py
+      // --last-read-out); without them every large site is due.
+      q = largeFirst(q, wdLarge, latestOf(last._full, last._cut), { refreshH: Number(args['workday-large-refresh-h']) || 144 });
       const n = q.filter((b) => wdLarge.has(b.token)).length;
       let dueN = 0;
       while (dueN < q.length && wdLarge.has(q[dueN].token)) dueN += 1;

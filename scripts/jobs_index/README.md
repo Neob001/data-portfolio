@@ -254,10 +254,10 @@ had 200+ jobs in the full read of 2026-12-01 hold 66% of Workday's jobs (333,017
 away (on 12-13 only 31% of the attempts on these sites stored anything). `workday_large_sites.json` is the committed list
 (token -> jobs on 12-01); `workday_local.sh` passes it as `--workday-large`:
 - Order (`largeFirst`): large sites that are due, oldest read first and never-read before all; then every other site,
-  oldest first as before; then large sites that are not due. A large site is not due while its stored copy is a full
-  read younger than `--workday-large-refresh-h` (144 h, one day before the 7-day carry ends). Without that rule the
-  large group, which needs about five of the six runs a week, would be first in every run and the other sites would
-  never be read.
+  oldest first as before; then large sites that are not due. A large site is not due while it has a read by this code,
+  full or cut short, younger than `--workday-large-refresh-h` (144 h, one day before the 7-day carry ends). Without
+  that rule the large group, which needs four to five of the seven runs a week, would be first in every run and the
+  other sites would never be read. A site last read by the older code, or never stored, is due.
 - Depth: a large site is read in stretches of at most 90 s (`--workday-site-budget-s`, the limit every site has) until
   the 500-job cap (`--workday-max-jobs`, unchanged) or its end. A stretch is to the queue what one site read was
   before: it starts only when no pause is running, it may finish while a pause runs, and a refused request ends it.
@@ -269,7 +269,8 @@ away (on 12-13 only 31% of the attempts on these sites stored anything). `workda
 - Every Workday line is written with `"full": true` (site's end or cap reached) or `"full": false` (cut short).
   `merge_boards_file.py` does not let a `"full": false` read replace a stored copy that has more jobs and is <= 168 h
   old; the deeper copy keeps its own `read_at` and still expires on time. `last_read.json` then holds the time of
-  today's attempt for that site, and the stored full reads under `_full` (what "due" is decided from).
+  today's attempt for that site, the stored full reads under `_full` and the last cut-short reads under `_cut`
+  (what "due" is decided from).
 - Unchanged, on purpose: 10 sites in flight, the gap between requests, the pauses and the back-off after a refusal,
   the HTTP client and headers, robots.txt rule R1. Nothing here gets around Workday's bot protection; `rate-limited
   {"workday":N}` counts every refused request as before (one per request that failed after its retries).
