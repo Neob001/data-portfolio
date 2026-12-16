@@ -78,8 +78,13 @@ T0=$SECONDS
 # --fetch-budget-min 170: no new board after 170 min on any platform (Workable needs ~95 min, Workday has its own 150).
 LAST_READ="$WORK/last_read.json"
 ORDER_ARGS=(); [[ -r "$LAST_READ" && -z "${WORKDAY_LIMIT:-}" ]] && ORDER_ARGS=(--last-read "$LAST_READ")
+# Refusals (owner decision 2026-12-16): every site keeps the pages it has when a request is refused and goes on after 90 s
+# in a new stretch; a refused site waits its turn at the back of the line (last_read.json "_tried"); the Workday part of
+# the run ends when Workday has refused WORKDAY_REFUSAL_BUDGET requests (every refused answer counts). Workers, request
+# gap, pauses and back-off are unchanged. WORKDAY_QUICK_REPEAT on|off|ab: ask again 2 s after a refused answer, or not.
+REFUSAL_ARGS=(--workday-keep-pages --workday-refusal-budget "${WORKDAY_REFUSAL_BUDGET:-500}" --workday-quick-repeat "${WORKDAY_QUICK_REPEAT:-off}")
 node --max-old-space-size=4096 "$WORK/src/scripts/jobs_index/build_index.mjs" --ats "$LOCAL_ATS" --fetch-budget-min "${LOCAL_FETCH_BUDGET_MIN:-170}" \
-  --boards "$WORK/src/scripts/jobs_index/boards.json" "${LIMIT_ARGS[@]}" "${ORDER_ARGS[@]}" \
+  --boards "$WORK/src/scripts/jobs_index/boards.json" "${LIMIT_ARGS[@]}" "${ORDER_ARGS[@]}" "${REFUSAL_ARGS[@]}" \
   --workday-workers "${WORKDAY_WORKERS:-0}" --workday-gap-ms "${WORKDAY_GAP_MS:-0}" \
   --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min "${WORKDAY_BUDGET_MIN:-150}" \
   --codec gz --no-tech --out "$WORK/index" --emit-boards "$OUT.tmp" > /dev/null 2> "$WORK/last_run.log" \
@@ -88,7 +93,9 @@ MINS=$(( (SECONDS - T0) / 60 ))
 
 # 3. Merge with the last pushed file. Workday, board by board (2026-12-09): a site read in this run replaces its old
 # copy; a site not reached or refused today keeps its last read while that is <= MAX_AGE_H old (7 days, owner OK
-# 2026-12-03; build_index.mjs --boards-from checks each board's read_at again). Other platforms as a whole: the fresh
+# 2026-12-03; build_index.mjs --boards-from checks each board's read_at again). A read that was cut short does not
+# replace a stored copy with more jobs (2026-12-14).
+# Other platforms as a whole: the fresh
 # part when it is complete and large enough, otherwise the last pushed part while it is <= MAX_AGE_H old.
 # Nothing fresh -> nothing pushed.
 LAST="$WORK/last_pushed"   # "<Workday boards in the file> <epoch seconds>" of the last push
@@ -103,11 +110,11 @@ fi
 OLD_ARG=(); [[ -r "$OUT" && -z "${WORKDAY_LIMIT:-}" ]] && OLD_ARG=(--old "$OUT")
 MERGE=$(python3 "$WORK/src/scripts/jobs_index/merge_boards_file.py" --new "$OUT.tmp" "${OLD_ARG[@]}" --out "$OUT.merged" \
   --min-boards "$MIN_REQ" --max-old-age-h "$MAX_AGE_H" --last-workday "$LAST_WD" --shrink-pct "$SHRINK_PCT" \
-  --per-board workday --max-board-age-h "$MAX_AGE_H" --last-read-out "$LAST_READ.tmp"); RC=$?
+  --per-board workday --max-board-age-h "$MAX_AGE_H" --last-read-out "$LAST_READ.tmp" --last-read-in "$LAST_READ"); RC=$?
 rm -f "$OUT.tmp"
 (( RC == 2 )) && fail "emitted file incomplete ($MERGE)"
 (( RC == 0 )) || fail "no platform read enough boards; previous file kept, not pushed ($MERGE)"
-read BOARDS JOBS FRESH KEPT WD_FRESH WD_BOARDS RL WD_INFO <<< "$(print -r -- "$MERGE" | python3 -c 'import json,sys; m=json.load(sys.stdin); w=m.get("per_board",{}).get("workday"); print(m["boards"], m["jobs"], ",".join(m["fresh"]) or "-", ",".join(m["kept"]) or "-", int("workday" in m["fresh"]), m["by_ats"].get("workday",{}).get("boards",0), json.dumps(m["new_rate_limited"],separators=(",",":")), ("workday:%d-read-today/%d-carried/oldest-%dh" % (w["fresh"], w["carried"], w["oldest_h"])) if w else "-")')"
+read BOARDS JOBS FRESH KEPT WD_FRESH WD_BOARDS RL WD_INFO <<< "$(print -r -- "$MERGE" | python3 -c 'import json,sys; m=json.load(sys.stdin); w=m.get("per_board",{}).get("workday"); print(m["boards"], m["jobs"], ",".join(m["fresh"]) or "-", ",".join(m["kept"]) or "-", int("workday" in m["fresh"]), m["by_ats"].get("workday",{}).get("boards",0), json.dumps(m["new_rate_limited"],separators=(",",":")), ("workday:%d-read-today/%d-carried/%d-deeper-kept/oldest-%dh/%d-refused-answers" % (w["fresh"], w["carried"], w["kept_deeper"], w["oldest_h"], m["new_refused_answers"])) if w else "-")')"
 mv -f "$OUT.merged" "$OUT"
 [[ -s "$LAST_READ.tmp" && -z "${WORKDAY_LIMIT:-}" ]] && mv -f "$LAST_READ.tmp" "$LAST_READ"; rm -f "$LAST_READ.tmp"
 SIZE=$(( $(stat -f %z "$OUT") / 1024 / 1024 ))
