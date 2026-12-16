@@ -89,7 +89,7 @@
     "ats": {
       "title": "Job-board platforms",
       "type": "array",
-      "description": "Only jobs from these platforms: employer job boards on ten applicant tracking systems, plus the Himalayas remote job board. Empty = all.",
+      "description": "Only jobs from these applicant tracking systems. Empty = all.",
       "editor": "select",
       "items": {
         "type": "string",
@@ -117,7 +117,7 @@
           "Teamtailor",
           "JazzHR",
           "Pinpoint",
-          "Himalayas (remote job board)"
+          "Himalayas (no longer included, returns no jobs)"
         ]
       }
     },

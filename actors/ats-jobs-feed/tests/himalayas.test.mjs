@@ -197,17 +197,28 @@ test('search: a missing description block still delivers the row (description un
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('Jobs Feed opts in: main.js passes the source; input schema, dataset schema and README name it', async () => {
+test('Jobs Feed no longer opts in (owner 2026-12-16); a saved input with ats "himalayas" is still valid', async () => {
   const read = (p) => readFile(new URL(`../${p}`, import.meta.url), 'utf8');
-  assert.match(await read('src/main.js'), /aggregators: \['himalayas'\]/);
+  assert.doesNotMatch(await read('src/main.js'), /aggregators:/);
   const input = JSON.parse(await read('INPUT_SCHEMA.json')).properties.ats.items;
   assert.deepEqual(input.enum, [...ATS_LIST, ...AGGREGATOR_SOURCES]);
   assert.equal(input.enumTitles.length, input.enum.length);
-  const dataset = JSON.parse(await read('.actor/actor.json')).storages.dataset.fields.properties.ats;
-  assert.deepEqual(dataset.enum, [...ATS_LIST, ...AGGREGATOR_SOURCES]);
-  const readme = await read('README.md');
-  assert.match(readme, /\*\*Himalayas\*\* \(added 2026-12\)/);
-  assert.match(readme, /\| Himalayas \| \[Public jobs API\]/);
+  assert.match(input.enumTitles.at(-1), /no longer included/);
+  assert.doesNotMatch(await read('README.md'), /\| Himalayas \|/);
+});
+
+test('search without opt-in, index with or without the Himalayas part: ats ["himalayas"] returns nothing and reads nothing live', async () => {
+  for (const agg of [true, false]) {
+    const dir = await mkdtemp(join(tmpdir(), 'him-off-'));
+    try {
+      await build(dir, { agg });
+      const only = await search(dir, { ats: ['himalayas'] });
+      assert.equal(only.rows.length, 0);
+      assert.equal(only.summary.used_fallback ?? false, false);
+      const mixed = await search(dir, { ats: ['himalayas', 'greenhouse'] });
+      assert.ok(mixed.rows.length > 0 && mixed.rows.every((r) => r.ats === 'greenhouse'));
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
 });
 
 test('index: every Himalayas job of a company whose own board is in the index is left out, also under another title', async () => {
