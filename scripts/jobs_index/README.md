@@ -116,6 +116,9 @@ Same robots rule as the other career sites (R1): **robots.txt of each company ho
 
 ## Himalayas (added 2026-12-04, owner approval "source himalayas-api" 2026-12-03, rule 3 Tier A)
 
+**Off since 2026-12-16 (owner decision):** Jobs Feed no longer reads it and the nightly build no longer passes
+`--himalayas`. The reader and its tests stay in the code, unused.
+
 A remote job board, not an employer's ATS board: `build_index.mjs --himalayas` reads its public JSON API
 (`https://himalayas.app/jobs/api?limit=20&cursor=...`, no key, newest first, ~121,000 jobs, 20 per request) with one
 request in flight, >= 1 s between request starts, robots.txt read first (rule R1), inside `--himalayas-budget-min`
