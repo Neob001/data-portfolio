@@ -91,7 +91,7 @@ One flat record per remote job opening:
 | `locations` | string[] | Extra location text as written in the posting ("Remote (EU)") or ISO codes, OR-ed with the regions |
 | `postedWithinDays` | integer | Default **7** |
 | `companies` | string[] | Company names or board tokens |
-| `ats` | string[] | `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `pinpoint` |
+| `ats` | string[] | `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `oracle`, `pinpoint` |
 | `departments` | string[] | Substring match on department or team |
 | `employmentTypes` | string[] | `full_time`, `part_time`, `contract`, `temporary`, `internship`, `other` |
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |

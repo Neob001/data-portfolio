@@ -83,7 +83,7 @@ One flat record per job opening:
 
 | Field | Type | Notes |
 |---|---|---|
-| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `pinpoint`. Empty = all ten |
+| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `oracle`, `pinpoint`. Empty = all |
 | `companies` | string[] | Company names (`Datadog`) or board tokens (`datadog`, `greenhouse:datadog`). Empty = every company on the chosen platforms |
 | `keywords` | string[] | Case-insensitive. Title matches rank first, then department/team, then description (first ~1,500 characters) |
 | `keywordMatch` | `any` \| `all` | Default `any` |

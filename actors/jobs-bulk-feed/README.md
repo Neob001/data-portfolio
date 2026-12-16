@@ -91,7 +91,7 @@ Need fewer columns? List them in `fields` (e.g. `["job_id", "title", "company_na
 
 | Field | Type | Notes |
 |---|---|---|
-| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `pinpoint`. Empty = all |
+| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `oracle`, `pinpoint`. Empty = all |
 | `countries` | string[] | ISO country codes (`US`, `DE`, `GB`). Jobs whose location names no country (just "Remote") are excluded when set |
 | `remote` | `any` \| `remote_only` \| `onsite_only` | `onsite_only` excludes jobs marked remote |
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs without a level word are excluded when set |
