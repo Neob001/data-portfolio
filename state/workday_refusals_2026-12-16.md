@@ -50,3 +50,38 @@ A cap per data centre (leave it for the day after 60 or 100 refusals) holds less
 - "about 2,300 to 2,500 sites" for main (told to the owner 12-16) was wrong: it took 390 sites a run as the level. Re-reads of sites that answer well follow once the never-stored ones have been tried.
 - "shrinks from 12-18" is early: the model holds at about 245,000 jobs to 12-19 and drops on 12-21, when the 12-14 reads (with the branch trial's 48,890 jobs) expire.
 - The branch as is would hold about 1,500 sites, not 2,700.
+
+# Trial run of claude/workday-refusal-budget (2026-12-16, 13:09 to 13:28 UTC)
+
+Branch commit 6d9d81d, on the Mac, Workday only, second run of the day, not published. Both versions in one run: about half of the hosts with the quick repeat after a refusal (`repeat`), the rest without. Order: oldest first inside each data centre, data centres mixed by their share of all sites. Budget: 500 refused answers for the run, both halves together. It was spent after 19 minutes (503 with the answers still on their way); nothing was sent after that.
+
+| | With quick repeat | Without | Run |
+|---|---|---|---|
+| Sites tried | 56 | 40 | 96 |
+| Sites stored | 45 | 21 | 66 |
+| Jobs read | 5,397 | 1,079 | 6,476 |
+| Refused answers | 416 | 87 | 503 |
+| Logged refusals | 90 | 87 | 177 |
+| Refused answers per stored site | 9.2 | 4.1 | 7.6 |
+| Jobs per refused answer | 13.0 | 12.4 | 12.9 |
+
+- **A quick repeat rarely helps.** In wd1, wd3 and wd5, first asks were answered 51% of the time (172 of 335), quick repeats 25% (79 of 318).
+- The half with repeats happened to draw larger sites (120 against 51 jobs per stored site), so the jobs of the two halves are not comparable one to one.
+- **Correction:** "a logged refusal is 2 to 4 refused answers" was too low. A request that succeeds on a repeat also leaves refused answers, and the log never shows them: here 416 answers for 90 logged refusals, 4.6 each. The budgets in the table above are in logged refusals; 500 logged refusals are about 2,000 to 2,500 refused answers.
+
+## Steady state with the trial's rates, budget in refused answers
+
+Same model, refusal chance per single answer as measured in the trial. The trial met more refusals than the run of the same morning (the model gives that run about 16,000 jobs, it read 25,678), so the levels may be a third too low; the comparison between versions is the safer part. Two values without repeat: rates as observed in that half, and the first-ask rates of the other half.
+
+| Version | Budget (refused answers) | Refused answers per run | Sites | Jobs in the file |
+|---|---|---|---|---|
+| main as is | none | about 4,400 | 2,720 | 141,000 |
+| new, with quick repeat | 500 | 500 | 460 | 43,000 |
+| new, with quick repeat | 1,000 | 1,000 | 930 | 90,000 |
+| new, with quick repeat | 2,000 | 2,000 | 1,940 | 192,000 |
+| new, with quick repeat | none | 4,270 | 3,300 | 328,000 |
+| **new, no quick repeat** | **500** | **500** | **1,130-1,380** | **68,000-106,000** |
+| **new, no quick repeat** | **1,000** | **1,000** | **1,820-2,060** | **110,000-160,000** |
+| new, no quick repeat | none | 1,250 | 2,030-2,280 | 119,000-178,000 |
+
+Before the first real run after a merge, put `tried_seed_2026-12-16.json` (cache folder: 2,186 sites tried without result 12-13..12-16, rebuilt from the order and the logs) into `last_read.json` as `_tried`. Without it the 1,259 never-stored sites come first and use up the budget for days.
