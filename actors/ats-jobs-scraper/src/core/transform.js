@@ -4,7 +4,7 @@ import { clean, cleanDescription, snippetOf, normKey, companyKey, decodeEntities
 import { countryCodes } from './geo.js';
 import { parseXml, child, childrenOf, textOf } from './xml.js';
 
-export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle'];
+export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'oracle', 'pinpoint'];
 // Platforms whose boards are career sites rather than documented JSON APIs: robots.txt of the board's host is
 // read (Accept: text/plain) and must allow the paths we read BEFORE any other request to that host.
 export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle'];
