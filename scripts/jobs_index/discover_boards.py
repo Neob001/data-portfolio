@@ -64,7 +64,7 @@ HOSTS = [
     # Pinpoint career sites <company>.pinpointhq.com publish /postings.json. Token: the subdomain. (JazzHR companies
     # come from JazzHR's own public sitemaps instead: discover_jazzhr.py.)
     ('pinpoint', '*.pinpointhq.com', 'com,pinpointhq,', 'host', None),
-    # Oracle Recruiting Cloud career sites (owner APPROVE 2026-12-16): https://<pod>.fa.<region>.oraclecloud.com/hcmUI/
+    # Oracle Recruiting Cloud career sites (owner APPROVE 2026-12-16): https://<pod>.fa[.<region>].oraclecloud.com/hcmUI/
     # CandidateExperience/<lang>/sites/<site>/... Token: "<pod>.fa.<region>/<site>", site = the site number (CX_1) or the
     # site's own URL name ("jobsearch"), which validate_boards.py resolves to its number.
     ('oracle', '*.oraclecloud.com', 'com,oraclecloud,', 'oracle', None),
@@ -94,7 +94,7 @@ RESERVED = {
 WORKDAY_HOST_RX = re.compile(r'^([a-z0-9][a-z0-9-]*)\.(wd\d{1,3})\.myworkdayjobs\.com$')
 WORKDAY_SITE_HOST_RX = re.compile(r'^(wd\d{1,3})\.myworkdaysite\.com$')
 # Pod hosts of Oracle's HR cloud only (".fa." label); object storage, API gateways etc. on oraclecloud.com never match.
-ORACLE_HOST_RX = re.compile(r'^([a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){1,2})\.oraclecloud\.com$')
+ORACLE_HOST_RX = re.compile(r'^([a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){0,2})\.oraclecloud\.com$')
 ORACLE_PATH_RX = re.compile(r'^/hcmUI/CandidateExperience/(?:[A-Za-z-]{2,10}/)?sites/([^/?#]+)', re.I)
 ORACLE_SITE_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$')
 LOCALE_RX = re.compile(r'^[a-z]{2}(?:-[a-z]{2,4})?$', re.I)
@@ -229,7 +229,7 @@ def surt_token(surt_key, prefix, kind):
         # "us2,fa,eglz)/hcmui/candidateexperience/en/sites/cx/job/1" -> "us2,fa,eglz)/cx"; every host that is not an HR
         # pod collapses into one token, so blocks full of object-storage URLs are not read.
         host, _, path = rest.partition(')')
-        if 'fa' not in host.split(',')[1:]:
+        if 'fa' not in host.split(',')[:-1]:  # "us2,fa,eglz", "fa,jpmc" (a pod host without a region)
             return '-'
         m = re.match(r'/hcmui/candidateexperience/(?:[a-z-]{2,10}/)?sites/([^/?#]+)', path)
         return host + ')/' + (m.group(1) if m else '')

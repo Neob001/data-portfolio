@@ -213,3 +213,15 @@ test('JazzHR and Pinpoint job URLs -> the index job_id (posting id in the URL)',
   const it = parseItem({ kind: 'url', input: 'https://brennancenter.applytojob.com/apply/WpIfUaLo9Q/Associate-Editor' });
   assert.equal(it.jobId, 'jazzhr:brennancenter:WpIfUaLo9Q');
 });
+
+test('Oracle job URLs: job_id from the URL; language segment and case do not matter', async () => {
+  const { postingIdFromUrl, BUILD_CAPS } = await import('../src/check.js');
+  const base = 'https://eglz.fa.us2.oraclecloud.com/hcmUI/CandidateExperience';
+  assert.equal(postingIdFromUrl('oracle', `${base}/en/sites/CX_1/job/15058/?utm_medium=jobshare`), '15058');
+  assert.equal(postingIdFromUrl('oracle', `${base}/en/sites/CX_1/requisitions`), null);
+  const p = parseItem({ kind: 'url', input: `${base}/en/sites/CX_1/job/15058` });
+  assert.deepEqual([p.ats, p.boardKey, p.jobId, p.jobShaped], ['oracle', 'oracle:eglz.fa.us2/cx_1', 'oracle:eglz.fa.us2/cx_1:15058', true]);
+  for (const u of [`${base}/sites/CX_1/job/15058`, `${base}/pt-BR/sites/cx_1/job/15058/apply/email`]) assert.equal(urlKey(u), p.urlKey, u);
+  assert.equal(parseItem({ kind: 'url', input: `${base}/en/sites/CX_1` }).jobShaped, false, 'a career site is not a job');
+  assert.ok(BUILD_CAPS.oracle > 0, 'a site at the build cap is "unknown", not "closed"');
+});

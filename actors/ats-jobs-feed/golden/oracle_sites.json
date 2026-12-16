@@ -1,0 +1,245 @@
+{
+ "_comment": "Real answers of two public Oracle Recruiting Cloud career sites, requested with the fields of the core's allow-lists only (no contact or hiring manager field was ever transferred), trimmed to 3 + 1 jobs; long texts cut, TotalJobsCount set to the jobs kept.",
+ "captured_at": "2026-12-16",
+ "robots": {
+  "status": 404
+ },
+ "sites": [
+  {
+   "token": "eglz.fa.us2/CX",
+   "site_page_head": "<!DOCTYPE html><html lang=\"en\"><head><meta property=\"og:site_name\" content=\"Cottage Health\"/><title>Cottage Health</title><base href=\"/hcmUI/CandidateExperience/en/sites/CX\"  data-apibaseurl=\"https://eglz.fa.us2.oraclecloud.com:443\" data-fahosturl=\"\" data-vanitybaseurl=\"\" data-sitenumber=\"CX\" data-shorturl='{\"challengeFlag\":null,\"url\":null}' data-customjs-src='/hcmUI/CandExpStatic/js/ce-custom.js?themeNumber=default_minimal_theme_CX&themeVersion=6&brandVersion=23'/></head><body></body></html>",
+   "list": {
+    "items": [
+     {
+      "TotalJobsCount": 3,
+      "requisitionList": [
+       {
+        "Id": "15058",
+        "Title": "Clinic Care Coordinator, Pediatric Multispecialty Clinic",
+        "PostedDate": "2026-12-15",
+        "PrimaryLocation": "Santa Barbara, CA, United States",
+        "PrimaryLocationCountry": "US",
+        "WorkplaceTypeCode": "ORA_ON_SITE",
+        "JobFamily": null,
+        "JobFunction": null,
+        "JobSchedule": null,
+        "ContractType": null,
+        "JobType": null,
+        "Department": null,
+        "ShortDescriptionStr": "Pediatric Multispecialty Clinic, Full-Time, 8 Hour, Day Shift, Cottage Medical Group",
+        "secondaryLocations": []
+       },
+       {
+        "Id": "14435",
+        "Title": "Security Officer",
+        "PostedDate": "2026-12-10",
+        "PrimaryLocation": "Santa Barbara, CA, United States",
+        "PrimaryLocationCountry": "US",
+        "WorkplaceTypeCode": "ORA_ON_SITE",
+        "JobFamily": null,
+        "JobFunction": null,
+        "JobSchedule": null,
+        "ContractType": null,
+        "JobType": null,
+        "Department": null,
+        "ShortDescriptionStr": "SBCH Security, Full Time Regular, 8 Hours, Night Shift, Santa Barbara Cottage Hospital",
+        "secondaryLocations": []
+       },
+       {
+        "Id": "14925",
+        "Title": "Manager, Research Quality Assurance",
+        "PostedDate": "2026-12-09",
+        "PrimaryLocation": "Goleta, CA, United States",
+        "PrimaryLocationCountry": "US",
+        "WorkplaceTypeCode": "ORA_HYBRID",
+        "JobFamily": null,
+        "JobFunction": null,
+        "JobSchedule": null,
+        "ContractType": null,
+        "JobType": null,
+        "Department": null,
+        "ShortDescriptionStr": "",
+        "secondaryLocations": []
+       }
+      ]
+     }
+    ]
+   },
+   "details": {
+    "15058": {
+     "items": [
+      {
+       "Id": "15058",
+       "Title": "Clinic Care Coordinator, Pediatric Multispecialty Clinic",
+       "ExternalDescriptionStr": "<p>Cottage Medical Group seeks a <strong>Clinic Care Coordinator</strong> for their&nbsp;CMG Pediatric Multispecialty Clinic responsible for&nbsp;interacting with patients and visitors at the clinic and manages administrative tasks for the medical team. Their duties include receiving phone calls, scheduling patient appointments according to physician’s availability, explaining intake forms and consent forms to new patients, and processing payments. Perform patient registration, check-in and check-out. Responsibilities include:</p><ul><li>Transcribe patient referrals into the EMR system and index accompanying paperwork.&nbsp;</li><li>Navigate patients through the referral process and manage all related tasks for the clinic care team including, initiating the referral process and evaluating requirements for each referral, obtaining authorizations when applicable, partnering with the...",
+       "ExternalResponsibilitiesStr": "",
+       "ExternalQualificationsStr": "",
+       "CorporateDescriptionStr": "<div>\n Cottage Health is a leading acute care hospital system, located on the central coast of California, widely known for our superior patient care, innovation, medical research and education. Our health system operates primarily in Santa Barbara, CA, since 1888, and consists of three acute care hospitals, a Rehabilitation Hospital, multiple clinics and a multi-site Urgent Care system. Our mission is to serve the central coast communities with excellence, integrity, and compassion. Every day we touch thousands of lives in many different ways, resolute in our mission to put patients first. We take pride in helping our patients get back to living their lives - in the places they love.\n</div>\n<div>\n <br>\n</div>\n<div>\n *Pay for non-physician positions is determined based on related years of experience and internal equity. Eligible employees may also receive additional forms of...",
+       "OrganizationDescriptionStr": "",
+       "ShortDescriptionStr": "Pediatric Multispecialty Clinic, Full-Time, 8 Hour, Day Shift, Cottage Medical Group",
+       "PrimaryLocation": "Santa Barbara, CA, United States",
+       "PrimaryLocationCountry": "US",
+       "JobSchedule": null,
+       "ContractType": null,
+       "JobType": null,
+       "WorkplaceTypeCode": "ORA_ON_SITE",
+       "secondaryLocations": []
+      }
+     ],
+     "count": 1,
+     "hasMore": false,
+     "limit": 499,
+     "offset": 0
+    },
+    "14435": {
+     "items": [
+      {
+       "Id": "14435",
+       "Title": "Security Officer",
+       "ExternalDescriptionStr": "<p>Santa Barbara Cottage Hospital&nbsp;seeks a Security Officer for their&nbsp;SBCH Security department responsible&nbsp;for safeguarding the physical welfare of patients, staff, and visitors. Helps protect the hospital's property and assets from vandalism and theft. Major responsibilities include:</p><ul style=\"list-style-type: disc; padding-left: 48px;\"><li><p>Performs preventative foot patrol of hospital buildings, perimeters and parking lots of ensure their physical security against theft, intrusion, vandalism, and other damage producing causes.Screen patients, staff, visitors, volunteers, and physicians entering the Weapons Detection system and the handheld metal detector wand.</p><p>&nbsp;</p></li></ul>",
+       "ExternalResponsibilitiesStr": "",
+       "ExternalQualificationsStr": "<p>QUALIFICATIONS:</p><p>All job qualifications listed indicate the minimum level necessary to perform this job proficiently.&nbsp;</p><p>Education:</p><ul style=\"list-style-type: disc; padding-left: 48px;\"><li>Preferred: High school grad or GED and completion of college-level courses.</li></ul><p>Certifications, Licenses, Registrations:</p><ul style=\"list-style-type: disc; padding-left: 48px;\"><li>Minimum: Private Proprietary Security Officer license. California Driver License. American Heart Association (AHA) Basic Life Support (BLS) within 6 months of hire or transfer within 6 months of hire or transfer.</li></ul><p>Years of Related Work Experience:</p><ul style=\"list-style-type: disc; padding-left: 48px;\"><li>Preferred: One (1) year security experience or two (2) years of prior military experience.</li></ul>",
+       "CorporateDescriptionStr": "<div>\n Cottage Health is a leading acute care hospital system, located on the central coast of California, widely known for our superior patient care, innovation, medical research and education. Our health system operates primarily in Santa Barbara, CA, since 1888, and consists of three acute care hospitals, a Rehabilitation Hospital, multiple clinics and a multi-site Urgent Care system. Our mission is to serve the central coast communities with excellence, integrity, and compassion. Every day we touch thousands of lives in many different ways, resolute in our mission to put patients first. We take pride in helping our patients get back to living their lives - in the places they love.\n</div>\n<div>\n <br>\n</div>\n<div>\n *Pay for non-physician positions is determined based on related years of experience and internal equity. Eligible employees may also receive additional forms of...",
+       "OrganizationDescriptionStr": "",
+       "ShortDescriptionStr": "SBCH Security, Full Time Regular, 8 Hours, Night Shift, Santa Barbara Cottage Hospital",
+       "PrimaryLocation": "Santa Barbara, CA, United States",
+       "PrimaryLocationCountry": "US",
+       "JobSchedule": null,
+       "ContractType": null,
+       "JobType": null,
+       "WorkplaceTypeCode": "ORA_ON_SITE",
+       "secondaryLocations": []
+      }
+     ],
+     "count": 1,
+     "hasMore": false,
+     "limit": 499,
+     "offset": 0
+    },
+    "14925": {
+     "items": [
+      {
+       "Id": "14925",
+       "Title": "Manager, Research Quality Assurance",
+       "ExternalDescriptionStr": "The Manager of Research Quality Assurance will assure compliance with federal regulations, state laws and Cottage Health institutional policies related to the protection of human subjects in research, the use of investigational devices, biological agents, toxins and recombinant/synthetic DNA, data use, management and reporting of research misconduct, conflicts of interest, billing compliance, and the responsible conduct of research training.",
+       "ExternalResponsibilitiesStr": "This is not an exhaustive statement of duties, responsibilities, or requirements. Employees will be required to perform any job, with related instruction given by their supervisor, subject to reasonable accommodation.<br><ul><li>Manages the administrative functions and oversees the staff of the Research Quality Assurance Office (Research Quality Assurance Analyst and the IRB Administrator), and manages the adminstrative functions of the Data Use Committee (DUC), Humanitarian Use Device (HUD) Review Committee, Institutional Biosafety Committee (IBC), and Conflicts of Interest in Research (COIR) Committee. (50%)</li><li>Acts as a liaison between the IRB and researchers to ensure compliance with the federal regulations, state laws and Cottage Health institutional policies for the protection of human subjects in research, the use of investigational devices, biological agents, toxins and...",
+       "ExternalQualificationsStr": "All job qualifications listed indicate the minimum level necessary to perform this job proficiently.<br><br><u>LEVEL OF EDUCATION</u><br><br>Minimum:<ul><li> Bachelor's Degree in biomedical or healthcare related field </li></ul><br>Preferred:<ul><li> Master's degree in biomedical or healthcare related field </li></ul><br><br><u>CERTIFICATIONS, LICENSES, REGISTRATIONS</u><br><br>Minimum:<ul><li> Association of Clinical Research Professionals - Certified Professional (ACRP-CP) or related certification Upon hire </li></ul><br>Preferred:<ul><li> Association of Clinical Research Professionals - Certified Professional (ACRP-CP); Certified IRB Professional (CIP); Certified in Healthcare Research Compliance (CHRC)  </li></ul><br><br><u>TECHNICAL REQUIREMENTS</u><br><br>Minimum:<ul><li>Knowledge of and experience with regulatory requirements for research compliance. Familiarity with HIPAA...",
+       "CorporateDescriptionStr": "<div>\n Cottage Health is a leading acute care hospital system, located on the central coast of California, widely known for our superior patient care, innovation, medical research and education. Our health system operates primarily in Santa Barbara, CA, since 1888, and consists of three acute care hospitals, a Rehabilitation Hospital, multiple clinics and a multi-site Urgent Care system. Our mission is to serve the central coast communities with excellence, integrity, and compassion. Every day we touch thousands of lives in many different ways, resolute in our mission to put patients first. We take pride in helping our patients get back to living their lives - in the places they love.\n</div>\n<div>\n <br>\n</div>\n<div>\n *Pay for non-physician positions is determined based on related years of experience and internal equity. Eligible employees may also receive additional forms of...",
+       "OrganizationDescriptionStr": "",
+       "ShortDescriptionStr": "",
+       "PrimaryLocation": "Goleta, CA, United States",
+       "PrimaryLocationCountry": "US",
+       "JobSchedule": null,
+       "ContractType": null,
+       "JobType": null,
+       "WorkplaceTypeCode": "ORA_HYBRID",
+       "secondaryLocations": []
+      }
+     ],
+     "count": 1,
+     "hasMore": false,
+     "limit": 499,
+     "offset": 0
+    }
+   }
+  },
+  {
+   "token": "hckd.fa.us2/CX_1",
+   "site_page_head": "<!DOCTYPE html><html lang=\"en\"><head><meta property=\"og:site_name\" content=\"Molina Talent Acquisition\"/><title>Molina Talent Acquisition</title><base href=\"/hcmUI/CandidateExperience/en/sites/CX_1\"  data-apibaseurl=\"https://hckd.fa.us2.oraclecloud.com:443\" data-fahosturl=\"\" data-vanitybaseurl=\"\" data-sitenumber=\"CX_1\" data-shorturl='{\"challengeFlag\":null,\"url\":null}' data-customjs-src='/hcmUI/CandExpStatic/js/ce-custom.js?themeNumber=default_minimal_theme_CX_1&themeVersion=1&brandVersion=4'/></head><body></body></html>",
+   "list": {
+    "items": [
+     {
+      "TotalJobsCount": 1,
+      "requisitionList": [
+       {
+        "Id": "2039635",
+        "Title": "Specialist, Appeals & Grievances - Remote (EST) Medicaid and Market line of business",
+        "PostedDate": "2026-12-15",
+        "PrimaryLocation": "Columbus, OH, United States",
+        "PrimaryLocationCountry": "US",
+        "WorkplaceTypeCode": null,
+        "JobFamily": null,
+        "JobFunction": null,
+        "JobSchedule": null,
+        "ContractType": null,
+        "JobType": null,
+        "Department": null,
+        "ShortDescriptionStr": "",
+        "secondaryLocations": [
+         {
+          "Name": "Cleveland, OH, United States",
+          "CountryCode": "US"
+         },
+         {
+          "Name": "Cincinnati, OH, United States",
+          "CountryCode": "US"
+         },
+         {
+          "Name": "Lexington, KY, United States",
+          "CountryCode": "US"
+         },
+         {
+          "Name": "Louisville, KY, United States",
+          "CountryCode": "US"
+         },
+         {
+          "Name": "Newport, KY, United States",
+          "CountryCode": "US"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "details": {
+    "2039635": {
+     "items": [
+      {
+       "Id": "2039635",
+       "Title": "Specialist, Appeals & Grievances - Remote (EST) Medicaid and Market line of business",
+       "ExternalDescriptionStr": "<p>&nbsp;</p>\n<p>JOB DESCRIPTION Job Summary</p>\n<p>Provides support for claims activities including reviewing and resolving member and provider complaints, and communicating resolution to members or authorized representatives in accordance with the standards and requirements established by the Centers for Medicare and Medicaid Services (CMS).</p>\n<p>&nbsp;</p>\n<p><strong>Essential Job Duties</strong></p>\n<p>• Facilitates comprehensive research and resolution of appeals, disputes, grievances, and/or complaints from Molina members, providers, and related outside agencies to ensure that internal and/or regulatory timelines are met.<br>\n  • Researches claims appeals and grievances using support systems to determine appropriate appeals and grievance outcomes. &nbsp;<br>\n  • Requests and reviews medical records, notes, and/or detailed bills as appropriate; formulates conclusions per protocol...",
+       "ExternalResponsibilitiesStr": "",
+       "ExternalQualificationsStr": "",
+       "CorporateDescriptionStr": "",
+       "OrganizationDescriptionStr": "",
+       "ShortDescriptionStr": "",
+       "PrimaryLocation": "Columbus, OH, United States",
+       "PrimaryLocationCountry": "US",
+       "JobSchedule": "Full time",
+       "ContractType": null,
+       "JobType": null,
+       "WorkplaceTypeCode": null,
+       "secondaryLocations": [
+        {
+         "Name": "Cleveland, OH, United States",
+         "CountryCode": "US"
+        },
+        {
+         "Name": "Cincinnati, OH, United States",
+         "CountryCode": "US"
+        },
+        {
+         "Name": "Lexington, KY, United States",
+         "CountryCode": "US"
+        },
+        {
+         "Name": "Louisville, KY, United States",
+         "CountryCode": "US"
+        },
+        {
+         "Name": "Newport, KY, United States",
+         "CountryCode": "US"
+        }
+       ]
+      }
+     ],
+     "count": 1,
+     "hasMore": false,
+     "limit": 499,
+     "offset": 0
+    }
+   }
+  }
+ ]
+}

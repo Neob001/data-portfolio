@@ -23,6 +23,7 @@ const ALLOW_ALL = PLAIN('User-agent: *\nDisallow: /private/\n');
 const WD = loadJobs('workday_site.json');
 const PERSONIO = loadJobs('personio_feed.json');
 const TEAMTAILOR = loadJobs('teamtailor_jobs.json');
+const ORACLE = loadJobs('oracle_sites.json').sites[0]; // any pod answers as this site
 const JSON_BY_ATS = {
   greenhouse: () => loadJobs('greenhouse_jobs.json'),
   lever: () => loadJobs('lever_postings.json'),
@@ -66,6 +67,7 @@ export function fakeWeb({ pages = {}, robots = {}, missingBoards = [] } = {}) {
     else if (/\.jobs\.personio\.(de|com)\/xml/.test(url)) a = { status: 200, text: url.includes('language=en') ? PERSONIO.xml_en : PERSONIO.xml };
     else if (/\/jobs\.rss/.test(url)) a = { status: 200, text: TEAMTAILOR.rss };
     else if (/\.myworkdayjobs\.com\//.test(url)) a = { status: 200, text: `<html><head>${WD.site_page_head}</head></html>` };
+    else if (/\.oraclecloud\.com\/hcmUI\//.test(url)) a = { status: 200, text: ORACLE.site_page_head.replace('data-sitenumber="CX"', `data-sitenumber="${url.split('/').pop()}"`) };
     else if (/jobs\.personio\./.test(url)) a = { status: 200, text: `<html><head>${PERSONIO.page_title}</head></html>` };
     else if (/lever\.co|ashbyhq\.com/.test(url)) a = { status: 200, text: '<html><head><title>Acme Jobs</title></head></html>' };
     else a = { status: 404 };
@@ -83,6 +85,7 @@ export function fakeWeb({ pages = {}, robots = {}, missingBoards = [] } = {}) {
       if (path) return structuredClone(WD.details[path]);
       throw Object.assign(new Error(`HTTP 404 at ${url}`), { status: 404, failureClass: 'http_error' });
     }
+    if (ats === 'oracle') return structuredClone(url.includes('RequisitionDetails') ? ORACLE.details[decodeURIComponent(url).match(/Id="?(\w+)/)[1]] : ORACLE.list);
     return structuredClone(JSON_BY_ATS[ats]());
   };
   return { fetchPage, fetchText, fetchJson, calls, pagesFor: (host) => calls.filter((c) => c.startsWith('PAGE ') && new URL(c.slice(5)).hostname === host) };

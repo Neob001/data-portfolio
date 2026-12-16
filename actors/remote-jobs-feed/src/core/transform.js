@@ -59,7 +59,7 @@ export function parseBoardRef(ref) {
     const ats = explicit[1].toLowerCase();
     return withRegion({ ats, token: fixCase(ats, decodeURIComponent(explicit[3])) }, explicit[2] && ats === 'lever' ? 'eu' : null);
   }
-  if (/\.oraclecloud\.com(?:[:/]|$)|^oracle:|^[a-z0-9][a-z0-9-]*\.fa\.[a-z0-9.-]+\//i.test(s)) return parseOracleRef(s);
+  if (/\.oraclecloud\.com(?:[:/]|$)|^oracle:|^[a-z0-9][a-z0-9-]*\.fa(?:\.[a-z0-9.-]+)?\//i.test(s)) return parseOracleRef(s);
   if (/myworkday(?:jobs|site)\.com|^workday:|^[a-z0-9][a-z0-9-]*\.wd\d{1,3}\//i.test(s)) return parseWorkdayRef(s);
   for (const p of BOARD_PATTERNS) {
     const m = s.match(p.rx);
@@ -202,7 +202,7 @@ export function workdayTenantName(token) {
 
 // ------------------------------------------------------------------ Oracle Recruiting Cloud career sites
 // An Oracle "board" is one public career site of a customer pod (owner APPROVE 2026-12-16, Tier A):
-//   https://<pod>.fa.<region>.oraclecloud.com/hcmUI/CandidateExperience/<lang>/sites/<site>[/job/<id>]
+//   https://<pod>.fa[.<region>].oraclecloud.com/hcmUI/CandidateExperience/<lang>/sites/<site>[/job/<id>]
 // Token: "<pod>.fa.<region>/<site number>". <site> in a URL is the site number (CX, CX_1, CX_3001) or a name the customer
 // chose ("jobsearch"); the site's page names the number (data-sitenumber) and the company (og:site_name).
 // The page loads its jobs from the pod's REST resources recruitingCEJobRequisitions (list) and ...Details (one job).
@@ -212,7 +212,7 @@ export function workdayTenantName(token) {
 // PERSONAL DATA (Tier C, owner condition): the detail resource also has ExternalContactName, ExternalContactEmail and
 // HiringManager. Every request names the fields it wants (`fields=`), so these are never sent to us, and the parsers
 // copy named fields only. Never add them, nor requisitionFlexFields (free customer-defined fields), to either list.
-const ORACLE_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){1,2}$/;
+const ORACLE_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){0,2}$/;
 const ORACLE_SITE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const ORACLE_NOT_SITES = /^hcm(?:ui|restapi)$/i; // first path segments of a pod
 const ORACLE_REST = '/hcmRestApi/resources/latest';
