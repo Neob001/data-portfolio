@@ -349,7 +349,7 @@ function pacer(gapMs) {
 // The queue stops for the night after `maxCooldowns` pauses in a row without one successful board, or at once when a host
 // asks for more than `stopRetryAfterMs` via Retry-After.
 const RATE_LIMIT = { firstCooldownMs: 30000, maxCooldownMs: 300000, maxCooldowns: 16, maxGapMs: 2000, retriesPerBoard: 2,
-  speedUpAfter: 50, stopRetryAfterMs: 600000 };
+  speedUpAfter: 50, stopRetryAfterMs: 600000, stopAfterRefusals: 20 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // ------------------------------------------------------------------ JazzHR / Pinpoint state between nights
@@ -679,7 +679,9 @@ async function main() {
     let stopped = false; // circuit breaker tripped: no more boards of this ATS tonight
     const tries = new Map(); // board -> rate-limited attempts
     let okStreak = 0; // successful boards since the last 429 (or the last speed-up)
+    let refusedInRow = 0; // Oracle: sites that answered 403 (robots.txt or data) without a success in between
     const ok429 = () => {
+      refusedInRow = 0;
       cooldowns = 0;
       okStreak += 1;
       if (okStreak >= RATE_LIMIT.speedUpAfter && wait.gap() > pol.gapMs) { okStreak = 0; wait.fast(); }
@@ -713,7 +715,7 @@ async function main() {
           if (next < list.length) {
             stats.skipped_rate_limited = (stats.skipped_rate_limited || 0) + (list.length - next);
             (stats.skipped_rate_limited_by_ats ||= {})[ats] = (stats.skipped_rate_limited_by_ats[ats] || 0) + (list.length - next);
-            console.error(`  ${ats}: still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses - skipping its remaining ${list.length - next} boards this build`);
+            console.error(`  ${ats}: ${stopped ? 'stopped' : `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`} - skipping its remaining ${list.length - next} boards this build`);
           }
           stopped = true;
           next = list.length;
@@ -809,6 +811,16 @@ async function main() {
               s.requeued = (s.requeued || 0) + 1;
               if (ats === 'oracle') oraclePods.get(boardHost(board)).left += 1;
               continue;
+            }
+          }
+          if (ats === 'oracle' && (e.status === 403 || (e.robots && /\bHTTP 403\b/.test(e.message)))) {
+            // One customer's pod may refuse us (that pod is skipped). Many different ones in a row = Oracle itself does: stop.
+            s.refused = (s.refused || 0) + 1;
+            refusedInRow += 1;
+            if (refusedInRow >= RATE_LIMIT.stopAfterRefusals && !stopped) {
+              stopped = true;
+              s.stopped_refused = true;
+              console.error(`  ${ats}: ${refusedInRow} sites in a row answered HTTP 403 - stopping this ATS for tonight`);
             }
           }
           if (hosted[ats]) {
