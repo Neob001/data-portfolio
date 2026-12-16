@@ -1,0 +1,71 @@
+# TEMPORARY (owner APPROVE 2026-12-16, source oracle-recruiting-cloud, requirement "prove volume from a GitHub runner"):
+# reads every Oracle career-site candidate once from a GitHub-hosted runner with the code and pace of the planned nightly
+# read. Runs only when this file is pushed on claude/source-oracle. Publishes no index. Results: notices (readable without
+# a token) + the data-only branch claude/source-oracle-data (public job lists, no personal field is requested). Remove
+# this file and that branch before the merge.
+name: oracle volume test (temporary)
+on:
+  push:
+    branches: ['claude/source-oracle']
+    paths: ['.github/workflows/oracle-volume.yml']
+permissions:
+  contents: write
+concurrency:
+  group: oracle-volume
+  cancel-in-progress: false
+jobs:
+  volume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: scripts/jobs_index
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate every candidate (robots.txt, site page, job total)
+        timeout-minutes: 100
+        run: |
+          date +%s > "$RUNNER_TEMP/t0"
+          python3 validate_boards.py --ats oracle 2>&1 | tail -40
+          date +%s > "$RUNNER_TEMP/t1"
+      - name: Read every site with open jobs
+        timeout-minutes: 120
+        run: |
+          node --max-old-space-size=6144 build_index.mjs --ats oracle --oracle --oracle-max-jobs 2000 --oracle-budget-min 100 --codec br --out "$RUNNER_TEMP/idx" --emit-boards "$RUNNER_TEMP/oracle_boards.jsonl.gz" > "$RUNNER_TEMP/report.json"
+          date +%s > "$RUNNER_TEMP/t2"
+      - name: Results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import collections, json, os
+          T = os.environ['RUNNER_TEMP']
+          def rd(n):
+              try: return open(os.path.join(T, n)).read()
+              except OSError: return ''
+          say = lambda t, o: print(f'::notice title={t}::' + json.dumps(o, separators=(',', ':'))[:3500].replace('%', '%25'))
+          rows = [json.loads(l) for l in open('state/validate.jsonl')] if os.path.exists('state/validate.jsonl') else []
+          st = collections.Counter(str(r.get('status')) for r in rows)
+          why = collections.Counter(r.get('reason') for r in rows if r.get('reason'))
+          live = [r for r in rows if r.get('status') == 200]
+          t = [int(rd(x) or 0) for x in ('t0', 't1', 't2')]
+          say('validate', {'statuses': st, 'robots': why, 'sites': len(live), 'with_jobs': sum(1 for r in live if r.get('jobs')), 'pods': len({r['token'].split('/')[0] for r in live}), 'jobs_listed': sum(r.get('jobs') or 0 for r in live), 'no_name': sum(1 for r in live if r.get('name_src') == 'token'), 'seconds': t[1] - t[0]})
+          rep = json.loads(rd('report.json') or '{}')
+          say('build', {k: rep.get(k) for k in ('by_ats', 'boards_with_jobs', 'boards_empty', 'boards_failed', 'boards_skipped_budget', 'boards_skipped_rate_limited', 'jobs_before_dedupe', 'jobs', 'total_bytes', 'raw_bytes', 'queue_minutes', 'shard_seconds', 'total_seconds')})
+          say('failures', rep.get('failures_sample'))
+          PY
+      - name: Keep the data for the memory measurement (data-only branch)
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/d" && cd "$RUNNER_TEMP/d"
+          cp "$RUNNER_TEMP"/oracle_boards.jsonl.gz "$RUNNER_TEMP"/report.json . || true
+          gzip -c "$GITHUB_WORKSPACE/scripts/jobs_index/state/validate.jsonl" > validate.jsonl.gz || true
+          ls -la
+          git init -q -b data . && git add -A
+          git -c user.name=factpipe-bot -c user.email=actions@users.noreply.github.com commit -q -m "TEMPORARY: oracle volume test data"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data:claude/source-oracle-data

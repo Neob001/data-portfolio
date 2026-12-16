@@ -91,7 +91,8 @@
           "personio",
           "teamtailor",
           "jazzhr",
-          "pinpoint"
+          "pinpoint",
+          "oracle"
         ],
         "enumTitles": [
           "Greenhouse",
@@ -103,7 +104,8 @@
           "Personio",
           "Teamtailor",
           "JazzHR",
-          "Pinpoint"
+          "Pinpoint",
+          "Oracle Recruiting Cloud"
         ]
       }
     },

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import http.client
 import json
 import os
 import re
@@ -63,6 +64,10 @@ HOSTS = [
     # Pinpoint career sites <company>.pinpointhq.com publish /postings.json. Token: the subdomain. (JazzHR companies
     # come from JazzHR's own public sitemaps instead: discover_jazzhr.py.)
     ('pinpoint', '*.pinpointhq.com', 'com,pinpointhq,', 'host', None),
+    # Oracle Recruiting Cloud career sites (owner APPROVE 2026-12-16): https://<pod>.fa.<region>.oraclecloud.com/hcmUI/
+    # CandidateExperience/<lang>/sites/<site>/... Token: "<pod>.fa.<region>/<site>", site = the site number (CX_1) or the
+    # site's own URL name ("jobsearch"), which validate_boards.py resolves to its number.
+    ('oracle', '*.oraclecloud.com', 'com,oraclecloud,', 'oracle', None),
 ]
 
 RESERVED = {
@@ -88,6 +93,10 @@ RESERVED = {
 }
 WORKDAY_HOST_RX = re.compile(r'^([a-z0-9][a-z0-9-]*)\.(wd\d{1,3})\.myworkdayjobs\.com$')
 WORKDAY_SITE_HOST_RX = re.compile(r'^(wd\d{1,3})\.myworkdaysite\.com$')
+# Pod hosts of Oracle's HR cloud only (".fa." label); object storage, API gateways etc. on oraclecloud.com never match.
+ORACLE_HOST_RX = re.compile(r'^([a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){1,2})\.oraclecloud\.com$')
+ORACLE_PATH_RX = re.compile(r'^/hcmUI/CandidateExperience/(?:[A-Za-z-]{2,10}/)?sites/([^/?#]+)', re.I)
+ORACLE_SITE_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$')
 LOCALE_RX = re.compile(r'^[a-z]{2}(?:-[a-z]{2,4})?$', re.I)
 SITE_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$')
 
@@ -113,6 +122,17 @@ def workday_token(host, segs):
             or re.search(r'\.(txt|xml|json|html?|ico|png|jpe?g|svg|js|css)$', site, re.I)):  # llms.txt, siteMap.xml
         return None
     return f'{tenant}.{wd}/{site}'
+
+
+def oracle_token(host, path):
+    """(lowercase host, path) -> "<pod>.fa.<region>/<site>" or None (job pages map to their site)."""
+    h = ORACLE_HOST_RX.match(host)
+    m = ORACLE_PATH_RX.match(path or '')
+    if not h or not m or re.search(r'-(?:test|dev)\d*$', h.group(1).split('.')[0]):  # customers' test pods
+        return None
+    site = urllib.parse.unquote(m.group(1))
+    return f'{h.group(1)}/{site}' if ORACLE_SITE_RX.match(site) else None
+
 
 TOKEN_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.\- ]{0,99}$')
 HOST_RX = {
@@ -150,7 +170,7 @@ def http_get(url, rng=None, retries=6, timeout=90):
                 raise
             if attempt == retries or e.code not in (429, 500, 502, 503, 504):
                 raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException):
             if attempt == retries:
                 raise
         time.sleep(delay)
@@ -166,6 +186,8 @@ def extract_token(ats, kind, url):
         return None
     if kind in ('workday', 'workday_site'):
         return workday_token((p.hostname or '').lower(), [s for s in p.path.split('/') if s])
+    if kind == 'oracle':
+        return oracle_token((p.hostname or '').lower(), p.path)
     if kind == 'host':
         return host_token(ats, (p.hostname or '').lower())
     if kind == 'subdomain':
@@ -203,6 +225,14 @@ def surt_token(surt_key, prefix, kind):
         if kind == 'workday_site':
             segs = segs[:3]  # recruiting/<tenant>/<site>
         return host + ')/' + '/'.join(segs[:1] if kind == 'workday' else segs)
+    if kind == 'oracle':
+        # "us2,fa,eglz)/hcmui/candidateexperience/en/sites/cx/job/1" -> "us2,fa,eglz)/cx"; every host that is not an HR
+        # pod collapses into one token, so blocks full of object-storage URLs are not read.
+        host, _, path = rest.partition(')')
+        if 'fa' not in host.split(',')[1:]:
+            return '-'
+        m = re.match(r'/hcmui/candidateexperience/(?:[a-z-]{2,10}/)?sites/([^/?#]+)', path)
+        return host + ')/' + (m.group(1) if m else '')
     if kind == 'subdomain':
         return rest.split(')', 1)[0].split(',', 1)[0]
     if kind == 'host':  # the whole host part: "acme)" and "na,acme)" are different boards
@@ -293,6 +323,9 @@ def token_surt(kind, tok):
         tenant_wd, _, site = tok.partition('/')
         tenant, _, wd = tenant_wd.partition('.')
         return (f'{wd},{tenant})/{site}' if kind == 'workday' else f'{wd})/recruiting/{tenant}/{site}').lower()
+    if kind == 'oracle':
+        host, _, site = tok.lower().partition('/')
+        return ','.join(reversed(host.split('.'))) + ')/' + site
     if kind == 'host':
         return ','.join(reversed(tok.lower().split('.')))
     return tok.lower()
@@ -301,7 +334,7 @@ def token_surt(kind, tok):
 def zipnum(crawl, prefix, ats, kind, max_blocks=None, progress_path=None):
     """-> (tokens, complete). With max_blocks, reads at most that many CDX blocks per call and keeps its
     place in progress_path, so a large host (Workday) is discovered over several runs."""
-    idx =RemoteLines(f'{DATA}/cc-index/collections/{crawl}/indexes/cluster.idx')
+    idx = RemoteLines(f'{DATA}/cc-index/collections/{crawl}/indexes/cluster.idx')
     start = idx.lower_bound(prefix)
     blocks = []  # (first_key, file, offset, length)
     for line in idx.iter_from(start):

@@ -90,7 +90,8 @@
               "personio",
               "teamtailor",
               "jazzhr",
-              "pinpoint"
+              "pinpoint",
+              "oracle"
             ],
             "description": "Applicant tracking system (ATS) of that board"
           },

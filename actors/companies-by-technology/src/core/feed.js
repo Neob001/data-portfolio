@@ -11,7 +11,7 @@ import { compileKeyword } from './keywords.js';
 import { TopK, rankCmp, newestCmp } from './rank.js';
 import { createDeadline } from '../lib/deadline.js';
 import {
-  parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseWorkdayDetail, workdayDetailUrl,
+  parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseJobDetail, detailUrlFor, DETAIL_ATS, oracleListUrl, oracleParts, isOracleSiteNumber,
   boardHost, robotsPathsFor, personioEnglishUrl, teamtailorPageUrl, ROBOTS_CHECKED_ATS, jobPathsFor, parseJobPage,
   mergeJobDetail, AGGREGATOR_SOURCES,
 } from './transform.js';
@@ -72,6 +72,12 @@ export const EXTRA_FALLBACK_BOARDS = {
     { ats: 'pinpoint', token: 'ymcaboston' },
     { ats: 'pinpoint', token: 'bmt' },
   ],
+  // Oracle Recruiting Cloud career sites with 80-400 open jobs (checked 2026-12-16).
+  oracle: [
+    { ats: 'oracle', token: 'eglz.fa.us2/CX' },
+    { ats: 'oracle', token: 'efpv.fa.us6/CX_1' },
+    { ats: 'oracle', token: 'hckd.fa.us2/CX_1' },
+  ],
 };
 
 // Workday CXS limits. The jobs endpoint rejects limit > 20 (HTTP 400) and reports at most total=2000.
@@ -81,6 +87,12 @@ export const WORKDAY = {
   liveBoardBudgetMs: 150000, // stop paging one site after this long (newest jobs come first)
   pageReserveMs: 45000, // do not start another page with less than this left before the run deadline
   detailConcurrency: 2, // parallel job-detail calls for descriptions (all paced per ATS, see HOST_GAP_MS)
+};
+// Oracle Recruiting Cloud: the list resource answers up to 200 jobs per request (checked 2026-12-16; a 2,000-job site is
+// ten requests). Pods answer slowly (1-13 s for a full page), so one request at a time per site, newest jobs first.
+export const ORACLE = {
+  pageSize: 200, maxJobsPerBoard: 2000, liveBoardBudgetMs: 150000, pageReserveMs: 60000,
+  detailHosts: 6, // pods read in parallel for descriptions, at most WORKDAY.detailConcurrency calls in flight per pod
 };
 // Teamtailor /jobs.rss pages: 100 items each, next ones at ?offset=N. Live mode reads up to 2,000 jobs per site
 // (the index build sets its own cap); a page that adds no new job ends the paging (offset ignored).
@@ -381,6 +393,89 @@ async function fetchWorkdayBoard(board, { fetchJson, fetchText, now, skipName, m
   return { board, company_name: name, jobs, source_url: url, truncated, total, pages };
 }
 
+// Words a career site adds to the company's name ("Infoblox Careers", "VMIA External Career Site", "Careers at Heathrow").
+const ORACLE_SITE_WORDS = String.raw`(?:external |internal |global |official )?(?:(?:careers?|jobs?|recruit(?:ing|ment)|talent acquisition|candidate|employment)(?: (?:site|page|portal|website|web site|center|centre|section|opportunities|experience|careers?|jobs?))*|external)`;
+const ORACLE_SUFFIX_RX = new RegExp(String.raw`[\s\-–—:|,]+${ORACLE_SITE_WORDS}$`, 'i');
+const ORACLE_PREFIX_RX = /^(?:welcome to|careers? (?:at|with)|jobs? (?:at|with)|work(?:ing)? (?:at|for|with)|join)\s+/i;
+const ORACLE_NO_NAME_RX = new RegExp(String.raw`^(?:(?:the |our |my )?${ORACLE_SITE_WORDS}|oracle recruiting(?: cloud)?|default|site|home|cx(?:_\d+)?|current opportunities|search jobs|job search)$`, 'i');
+
+/** Site name (og:site_name) -> company name, or null when it names no company ("External Career Site"). */
+export function oracleCompanyName(siteName) {
+  let t = clean(String(siteName ?? '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"'));
+  if (!t) return null;
+  t = t.replace(ORACLE_PREFIX_RX, '');
+  for (let i = 0; i < 2 && ORACLE_SUFFIX_RX.test(t) && !ORACLE_NO_NAME_RX.test(t); i += 1) t = t.replace(ORACLE_SUFFIX_RX, '');
+  t = clean(t.replace(/[!.\s|:,\-–—]+$/, ''));
+  return !t || t.length < 2 || ORACLE_NO_NAME_RX.test(t) ? null : t;
+}
+
+/** Oracle career-site page -> { site: "CX_1", name, internal } ; null when the pod has no such site (page without a site number). */
+export function oracleSiteFromPage(html) {
+  const h = String(html || '');
+  const site = h.match(/\bdata-sitenumber="([^"]{1,100})"/i)?.[1];
+  if (!site || !isOracleSiteNumber(site)) return null;
+  const raw = h.match(/<meta[^>]*property="og:site_name"[^>]*content="([^"]{1,200})"/i)?.[1] ?? h.match(/<title[^>]*>([^<]{1,200})<\/title>/i)?.[1];
+  // "Acme Internal Site": a career site for the company's own employees that happens to be reachable. Never read.
+  return { site, name: oracleCompanyName(raw), internal: /\binternal\b/i.test(raw || '') };
+}
+
+/**
+ * One Oracle Recruiting Cloud site, list pages only (no descriptions): robots.txt of the pod, the site's page (its real
+ * site number and company name; skipped when the caller knows both: skipName + a site number), then pages of 200 jobs,
+ * newest first, until the site's total, `maxJobs`, the per-site `budgetMs` or the run deadline. A later page that fails
+ * keeps the pages read so far (`truncated`), except on HTTP 429, which is the caller's to back off from.
+ */
+async function fetchOracleBoard(asked, { fetchJson, fetchText, now, skipName, maxJobs = ORACLE.maxJobsPerBoard,
+  budgetMs = ORACLE.liveBoardBudgetMs, deadline = null, robotsCache, robotsAgent }) {
+  const verdict = await boardRobots(asked, { fetchText, cache: robotsCache, agent: robotsAgent });
+  if (!verdict.allowed) throw robotsError(asked, verdict);
+  let board = asked;
+  let name = null;
+  let requests = 0;
+  if (!skipName || !isOracleSiteNumber(oracleParts(asked.token).site)) {
+    requests += 1;
+    const page = oracleSiteFromPage(bodyOf(await fetchText(boardUrlFor(asked), { accept: 'text/html', retries: 1, timeoutMs: 30000 })));
+    if (!page) throw new FetchError(`${boardKey(asked)}: no such career site on this Oracle pod`, 'http_error', 404);
+    if (page.internal) throw new FetchError(`${boardKey(asked)}: the company's internal career site, not read`, 'http_error', 404);
+    board = { ...asked, token: `${oracleParts(asked.token).pod}/${page.site}` };
+    name = page.name;
+  }
+  const started = Date.now();
+  const list = [];
+  const seen = new Set();
+  let total = null;
+  let truncated = false;
+  let pages = 0;
+  for (let offset = 0; ;) {
+    if (pages > 0 && (Date.now() - started >= budgetMs || (deadline && !deadline.hasTimeFor(ORACLE.pageReserveMs)))) { truncated = true; break; }
+    const limit = Math.min(ORACLE.pageSize, maxJobs - list.length);
+    let search;
+    try {
+      const page = await fetchJson(oracleListUrl(board, offset, limit), {
+        headers: { 'User-Agent': UA, 'accept-language': 'en' }, retries: 2, timeoutMs: 60000, minDelayMs: 2000,
+      });
+      requests += 1;
+      parseBoard(board, { items: [{ requisitionList: page?.items?.[0]?.requisitionList }] }); // throws schema_change
+      search = page.items[0];
+    } catch (e) {
+      if (!pages || e.status === 429) throw e;
+      truncated = true;
+      break;
+    }
+    pages += 1;
+    if (total === null) total = Number(search.TotalJobsCount) || 0;
+    for (const j of search.requisitionList) if (j?.Id && !seen.has(String(j.Id))) { seen.add(String(j.Id)); list.push(j); }
+    offset += search.requisitionList.length;
+    if (!search.requisitionList.length || offset >= total) break;
+    if (list.length >= maxJobs) { truncated = true; break; }
+  }
+  const { jobs } = parseBoard(board, { items: [{ TotalJobsCount: total, requisitionList: list }] });
+  const iso = now().toISOString();
+  const url = apiUrlFor(board);
+  return { board, company_name: name, jobs: jobs.map((j) => ({ ...j, company_name: name || j.company_name, source_url: url, fetched_at: iso })),
+    source_url: url, truncated, total, pages, requests };
+}
+
 // Feed requests: what the feed is, then anything (some hosts label XML as text/html).
 const FEED_ACCEPT = {
   personio: 'application/xml, text/xml;q=0.9, */*;q=0.1',
@@ -537,6 +632,7 @@ async function fetchFeedBoard(board, { fetchText, now, skipName, robotsCache, ro
 /** Fetch one board live -> { board, company_name, jobs, source_url } ; throws FetchError on failure. */
 export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = defaultFetchText, now = () => new Date(), skipName = false, ...wd } = {}) {
   if (board.ats === 'workday') return fetchWorkdayBoard(board, { fetchJson, fetchText, now, skipName, ...wd });
+  if (board.ats === 'oracle') return fetchOracleBoard(board, { fetchJson, fetchText, now, skipName, ...wd });
   if (board.ats === 'personio' || board.ats === 'teamtailor') return fetchFeedBoard(board, { fetchText, now, skipName, ...wd });
   if (board.ats === 'jazzhr' || board.ats === 'pinpoint') return fetchHostedBoard(board, { fetchText, now, skipName, ...wd });
   const url = apiUrlFor(board);
@@ -557,8 +653,9 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
 // flight per site (its pages are read one after another): career-site JSON is not a documented API.
 // Personio / Teamtailor: one subdomain per company, all on one platform: 250 ms between request starts.
 // JazzHR / Pinpoint: one subdomain per company on one platform, career pages and job pages are HTML: 500 ms.
+// Oracle: one pod per customer: 250 ms between request starts over all pods.
 export const HOST_GAP_MS = {
-  greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500,
+  greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 250,
 };
 
 export function hostPacer(gaps = HOST_GAP_MS) {
@@ -718,32 +815,46 @@ export async function runFeed(opts, deps) {
     return boardCache.get(k);
   }
 
-  // ---- Workday: its list endpoint has no descriptions, so each delivered job gets one detail call.
-  // -> { description_text, locations, country_codes } | 'closed' (HTTP 404: closed since listed) | null
+  // ---- Workday, Oracle: their list endpoints have no descriptions, so each delivered job gets one detail call.
+  // -> { description_text, locations, country_codes } | 'closed' (HTTP 404, or Oracle's empty answer: closed since listed) | null
   const detailCache = new Map();
-  function liveWorkdayJob(job) {
+  function liveDetailJob(job) {
     if (!detailCache.has(job.job_id)) {
       detailCache.set(job.job_id, (async () => {
-        const board = job._board || { ats: 'workday', token: job.company_board };
-        const verdict = await workdayRobots(board, { fetchText, cache: robotsCache });
-        if (!verdict.allowed) { summary.description_jobs_failed += 1; log(`Workday description for ${job.job_id} skipped: ${verdict.reason}`); return null; }
-        const url = workdayDetailUrl(board, job.job_url);
+        const board = job._board || { ats: job.ats, token: job.company_board };
+        const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
+        if (!verdict.allowed) { summary.description_jobs_failed += 1; log(`Description for ${job.job_id} skipped: ${verdict.reason}`); return null; }
+        const url = detailUrlFor(board, job.job_url);
         if (!url || !deadline.hasTimeFor(20000)) { summary.description_jobs_failed += 1; return null; }
         try {
           const r = await paced(url, { headers: { 'User-Agent': UA, 'accept-language': 'en-US' }, retries: 1, timeoutMs: 20000, minDelayMs: 1000 });
+          const d = parseJobDetail(board, r);
+          if (!d) return 'closed';
           summary.description_jobs_fetched += 1;
-          return parseWorkdayDetail(board, r);
+          return d;
         } catch (e) {
           if (e.status === 404 || e.status === 410) return 'closed';
           summary.description_jobs_failed += 1;
-          log(`Workday description for ${job.job_id} failed: ${e.message}`);
+          log(`Description for ${job.job_id} failed: ${e.message}`);
           return null;
         }
       })());
     }
     return detailCache.get(job.job_id);
   }
-  const needsWorkdayDetail = (job) => job.ats === 'workday' && opts.includeDescription;
+  const needsDetail = (job) => DETAIL_ATS.includes(job.ats) && opts.includeDescription;
+  /** Detail calls of a batch: Workday detailConcurrency at a time; Oracle several pods at a time, as many per pod. */
+  const readDetails = (jobs) => {
+    const lanes = new Map(); // "<pod>#<n>" -> jobs read one after another
+    jobs.filter((j) => j.ats === 'oracle').forEach((j, i) => {
+      const k = `${oracleParts(j.company_board).pod}#${i % WORKDAY.detailConcurrency}`;
+      (lanes.get(k) || lanes.set(k, []).get(k)).push(j);
+    });
+    return Promise.all([
+      mapLimit(jobs.filter((j) => j.ats !== 'oracle'), WORKDAY.detailConcurrency, liveDetailJob),
+      mapLimit([...lanes.values()], ORACLE.detailHosts, async (lane) => { for (const j of lane) await liveDetailJob(j); }),
+    ]);
+  };
 
   // ---- JazzHR: the career page lists no descriptions; each delivered job without one gets its job page
   // (schema.org JobPosting). -> parseJobPostingLd() result | 'closed' (HTTP 404/410) | null
@@ -807,11 +918,11 @@ export async function runFeed(opts, deps) {
     return found;
   }
   // Index records need their board re-read for descriptions; live-mode records already carry them.
-  const needsBoard = (job) => opts.includeDescription && job._board && job.ats !== 'workday' && job.ats !== 'jazzhr' && !AGG.has(job.ats);
+  const needsBoard = (job) => opts.includeDescription && job._board && !DETAIL_ATS.includes(job.ats) && job.ats !== 'jazzhr' && !AGG.has(job.ats);
 
   /**
    * Deliver matches in the given order, fetching descriptions only for jobs about to be delivered
-   * (index records: one board call per board; Workday: one detail call per job). Jobs found closed are
+   * (index records: one board call per board; Workday, Oracle: one detail call per job). Jobs found closed are
    * skipped (not delivered, not charged). `prechecked`: filters and the incremental check already ran.
    */
   async function deliver(matches, { prechecked = false } = {}) {
@@ -831,7 +942,7 @@ export async function runFeed(opts, deps) {
       const [blockText] = await Promise.all([
         blockJobs.length ? blockDescriptions(blockJobs) : null,
         mapLimit(boards, 8, (b) => liveBoard(b)),
-        mapLimit(batch.filter(needsWorkdayDetail), WORKDAY.detailConcurrency, (j) => liveWorkdayJob(j)),
+        readDetails(batch.filter(needsDetail)),
         mapLimit(batch.filter(needsJobPage), WORKDAY.detailConcurrency, (j) => liveJobPage(j)),
       ]);
       for (const job of batch) {
@@ -842,8 +953,8 @@ export async function runFeed(opts, deps) {
           const live = await liveBoard(job._board);
           if (live && !live.has(job.job_id)) { summary.skipped_closed += 1; continue; } // closed since the index build
           job.description_text = live ? live.get(job.job_id) || null : null;
-        } else if (needsWorkdayDetail(job)) {
-          const d = await liveWorkdayJob(job);
+        } else if (needsDetail(job)) {
+          const d = await liveDetailJob(job);
           if (d === 'closed') { summary.skipped_closed += 1; continue; }
           if (d) {
             job.description_text = d.description_text;
@@ -870,7 +981,7 @@ export async function runFeed(opts, deps) {
 
   async function runLive(boards) {
     summary.boards_requested = boards.length;
-    // Several sites of one Workday tenant share a host: read them one after another.
+    // Several sites of one Workday tenant / Oracle pod share a host: read them one after another.
     const groups = new Map();
     for (const b of boards) {
       const k = ROBOTS_CHECKED_ATS.includes(b.ats) ? boardHost(b) : boardKey(b);

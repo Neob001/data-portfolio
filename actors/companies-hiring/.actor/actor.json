@@ -105,7 +105,8 @@
               "personio",
               "teamtailor",
               "jazzhr",
-              "pinpoint"
+              "pinpoint",
+              "oracle"
             ],
             "description": "ATS of that board"
           },
