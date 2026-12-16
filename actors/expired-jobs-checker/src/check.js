@@ -13,7 +13,7 @@ export const STATUS_REASONS = [
   'in_index', // the job is listed in today's index
   'duplicate_in_index', // the same opening is listed under another job_id (collapsed duplicate)
   'not_in_index', // its board was read by today's build and the job is not there
-  'board_partially_indexed', // the board has more jobs than the build keeps per site (Workday 500, Teamtailor 1,000, Oracle 1,000)
+  'board_partially_indexed', // the board has more jobs than the build keeps per site (Workday 500, Teamtailor 1,000, Oracle 2,000)
   'board_not_in_index', // the board is not in today's index (not in our directory, failed, or no open jobs)
   'unrecognized_input', // neither a factpipe job_id nor a job URL of a supported platform
   'not_checked', // the run stopped (time limit) before this input could be decided
@@ -26,7 +26,7 @@ export const MAX_INPUTS = 200000;
 export const BATCH_SIZE = 1000;
 // Jobs kept per board by the nightly build (.github/workflows/jobs-index.yml: --workday-max-jobs, --teamtailor-max-jobs, --oracle-max-jobs).
 // A board that listed this many jobs may have older jobs that are open but not in the index.
-export const BUILD_CAPS = { workday: 500, teamtailor: 1000, oracle: 1000 };
+export const BUILD_CAPS = { workday: 500, teamtailor: 1000, oracle: 2000 };
 const RESERVE_MS = 30000;
 
 const strList = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v.trim() ? v.split(/[\n,]/) : [])

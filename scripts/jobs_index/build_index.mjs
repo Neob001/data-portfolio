@@ -149,7 +149,7 @@ const { values: args } = parseArgs({
     'himalayas-gap-ms': { type: 'string', default: '1000' }, // between request starts
     'himalayas-max-pages': { type: 'string', default: '0' }, // 0 = to the end of the list (samples: e.g. 50)
     oracle: { type: 'boolean', default: false }, // also read the Oracle Recruiting Cloud boards (see the note at the top)
-    'oracle-max-jobs': { type: 'string', default: '1000' }, // newest N jobs per site (200 per request)
+    'oracle-max-jobs': { type: 'string', default: '2000' }, // newest N jobs per site (200 per request)
     'oracle-site-budget-s': { type: 'string', default: '120' }, // stop paging one site after this long
     'oracle-budget-min': { type: 'string', default: '60' }, // stop starting Oracle sites after this long
     'emit-boards': { type: 'string', default: '' },
@@ -624,7 +624,7 @@ async function main() {
     endsAt: queueEndsAt.workday,
   };
   const wdDeadline = { hasTimeFor: () => Date.now() < wdCfg.endsAt };
-  const orCfg = { maxJobs: Number(args['oracle-max-jobs']) || 1000, siteBudgetMs: (Number(args['oracle-site-budget-s']) || 120) * 1000 };
+  const orCfg = { maxJobs: Number(args['oracle-max-jobs']) || 2000, siteBudgetMs: (Number(args['oracle-site-budget-s']) || 120) * 1000 };
   const orDeadline = { hasTimeFor: () => Date.now() < queueEndsAt.oracle };
   // Oracle pods with sites still to read: host -> { left: sites not read yet, sites: [{ board, name, jobs }] }.
   const oraclePods = new Map();

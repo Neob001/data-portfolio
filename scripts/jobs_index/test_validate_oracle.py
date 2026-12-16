@@ -45,8 +45,18 @@ class OracleTest(unittest.TestCase):
     def test_names_as_in_core(self):  # same cases as actors/ats-jobs-feed/tests/oracle.test.mjs
         for site, name in {'Cottage Health': 'Cottage Health', 'Infoblox Careers': 'Infoblox', 'Careers at Heathrow': 'Heathrow',
                            'VMIA External Career Site': 'VMIA', 'Molina Talent Acquisition': 'Molina', 'Johnson &amp; Wales': 'Johnson & Wales',
+                           'Howden Career Site 1': 'Howden', 'Careers | BXP': 'BXP', 'Candidate Experience Site - Campus': None, 'Students': None,
+                           'Silver Fern Farms External Careers Site - 2022': 'Silver Fern Farms', 'Ria ORC': 'Ria',
                            'External Career Site': None, 'Careers': None, 'CX_1': None, '': None}.items():
             self.assertEqual(v.oracle_company_name(site), name, site)
+
+    def test_unnamed_site_takes_the_customers_name(self):
+        def rec(site, name, src):
+            return {'ats': 'oracle', 'token': f'abcd.fa.us2/{site}', 'status': 200, 'name': name, 'name_src': src}
+        recs = [rec('CX_2001', 'Acme Retail', 'page'), rec('CX_2', 'Acme', 'page'), rec('CX', 'abcd', 'token'),
+                {'ats': 'oracle', 'token': 'zzzz.fa.us2/CX', 'status': 200, 'name': 'zzzz', 'name_src': 'token'}]
+        v.oracle_sibling_names(recs)
+        self.assertEqual([r['name'] for r in recs], ['Acme Retail', 'Acme', 'Acme', 'zzzz'])
 
     def test_discovery_tokens(self):
         ext = lambda u: d.extract_token('oracle', 'oracle', u)  # noqa: E731

@@ -188,7 +188,9 @@ test('the site number comes from the site page: aliases, unknown sites, internal
 
 test('company name from the site name', () => {
   for (const [site, name] of Object.entries({ 'Cottage Health': 'Cottage Health', 'Infoblox Careers': 'Infoblox', 'Careers at Heathrow': 'Heathrow',
-    'VMIA External Career Site': 'VMIA', 'Molina Talent Acquisition': 'Molina', 'Johnson &amp; Wales': 'Johnson & Wales', 'External Career Site': null, Careers: null, CX_1: null, '': null })) {
+    'VMIA External Career Site': 'VMIA', 'Molina Talent Acquisition': 'Molina', 'Johnson &amp; Wales': 'Johnson & Wales',
+    'Howden Career Site 1': 'Howden', 'Careers | BXP': 'BXP', 'Candidate Experience Site - Campus': null, Students: null,
+    'Silver Fern Farms External Careers Site - 2022': 'Silver Fern Farms', 'Ria ORC': 'Ria', 'External Career Site': null, Careers: null, CX_1: null, '': null })) {
     assert.equal(oracleCompanyName(site), name, site);
   }
 });

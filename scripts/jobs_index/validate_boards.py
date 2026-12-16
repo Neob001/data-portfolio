@@ -425,20 +425,36 @@ def pinpoint_name(page):
 
 
 # Oracle Recruiting Cloud: oracleCompanyName() / oracleSiteFromPage() in core/feed.js, same rules.
-_OR_WORDS = (r'(?:external |internal |global |official )?(?:(?:careers?|jobs?|recruit(?:ing|ment)|talent acquisition|candidate|employment)'
-             r'(?: (?:site|page|portal|website|web site|center|centre|section|opportunities|experience|careers?|jobs?))*|external)')
-_OR_SUFFIX = re.compile(rf'[\s\-–—:|,]+{_OR_WORDS}$', re.I)
-_OR_PREFIX = re.compile(r'^(?:welcome to|careers? (?:at|with)|jobs? (?:at|with)|work(?:ing)? (?:at|for|with)|join)\s+', re.I)
-_OR_NONE = re.compile(rf'^(?:(?:the |our |my )?{_OR_WORDS}|oracle recruiting(?: cloud)?|default|site|home|cx(?:_\d+)?|current opportunities|search jobs|job search)$', re.I)
+_OR_WORDS = (r'(?:external |internal |global |official |corporate )?(?:(?:careers?|jobs?|(?:e-)?recruit(?:ing|ment)|talent acquisition|candidate|employment)'
+             r'(?: (?:site|page|portal|website|web site|center|centre|section|search|listings?|openings|opportunities|experience|external|system|team|careers?|jobs?))*'
+             r'|(?:external|volunteer) site|external)')
+_OR_RULES = [
+    (re.compile(r'^(?:welcome to|(?:careers?|jobs?) (?:at|with|@)|work(?:ing)? (?:at|for|with)|join)\s+', re.I), ''),
+    (re.compile(rf'^(?:{_OR_WORDS})\s*[|:@\-–—]\s*(?=\S)', re.I), ''),
+    (re.compile(r'^candidate experience site\s+', re.I), ''),
+    (re.compile(r'(\S)[\s\-–—:|_]+(?:official |external )?(?:careers?|candidate experience|recruitment)(?: external)? sites?\b.*$', re.I), r'\1'),
+    (re.compile(rf'(\S)[\s\-–—:|,]+{_OR_WORDS}$', re.I), r'\1'),
+    (re.compile(r'(\S)[\s\-–—:|]+(?:NEW|ORC|human resources(?: team)?|minimal(?: template)?)$'), r'\1'),
+]
+_OR_NONE = re.compile(
+    rf'^(?:(?:the |our |my )?{_OR_WORDS}|oracle recruiting(?: cloud)?|default|site|home(?: page)?|cx(?:_\d+)?|(?:current|our) (?:opportunities|vacancies)|search jobs|find jobs'
+    r'|new applicants|all(?: community)?|global|generic|join|early|americas|asia|apac/emea|mexico|campus|lateral|corporate|enterprise wide|human resources(?: team)?|my ?hr|partners?|providers|service center|schools?'
+    r'|(?:student|intern|volunteer|graduate|professional|experienced professional)s?|internships?|student casual|staff and faculty|(?:substitute|classroom|special education)? ?teaching(?: and support)?|school support|skilled craft|office administration'
+    r'|social worker|psychologist|paraprofessional|occupational therapist|speech language pathologist)$', re.I)
 
 
 def oracle_company_name(site_name):
     t = re.sub(r'\s+', ' ', html.unescape(site_name or '')).strip()
-    t = _OR_PREFIX.sub('', t)
-    for _ in range(2):
-        if _OR_SUFFIX.search(t) and not _OR_NONE.match(t):
-            t = _OR_SUFFIX.sub('', t)
-    t = re.sub(r'[!.\s|:,\-–—]+$', '', t).strip()
+    for _ in range(3):
+        if not t or _OR_NONE.match(t):
+            break
+        before = t
+        for rx, to in _OR_RULES:
+            if not _OR_NONE.match(t):
+                t = rx.sub(to, t, count=1)
+        t = re.sub(r'[!.\s|:,\-–—]+$', '', t).strip()
+        if t == before:
+            break
     return None if len(t) < 2 or _OR_NONE.match(t) else t
 
 
@@ -450,6 +466,22 @@ def oracle_site(page):
     raw = re.search(r'<meta[^>]*property="og:site_name"[^>]*content="([^"]{1,200})"', page, re.I) or re.search(r'<title[^>]*>([^<]{1,200})</title>', page, re.I)
     raw = raw.group(1) if raw else ''
     return m.group(1), oracle_company_name(raw), bool(re.search(r'\binternal\b', raw, re.I))
+
+
+def oracle_sibling_names(recs):
+    """A site whose title names no company ("Students", "Career Site - Mexico") takes the name of the customer's first site that
+    does (a pod is one customer), instead of the pod's code. Changes the records in place."""
+    pods = {}
+    for r in recs:
+        if r['ats'] == 'oracle' and r.get('status') == 200:
+            pods.setdefault(r['token'].split('/')[0], []).append(r)
+    for sites in pods.values():
+        named = [r for r in sites if r.get('name_src') == 'page']
+        if named:
+            first = min(named, key=lambda r: int((re.search(r'_(\d+)$', r['token']) or [0, 0])[1]))
+            for r in sites:
+                if r.get('name_src') == 'token':
+                    r['name'] = first['name']
 
 
 def check_oracle(rec, pacer):
@@ -716,6 +748,8 @@ def main():
             if pacers[ats].blocked:
                 return  # host asked us to back off for a long time; leave the rest for the next run
             prev = done.get((ats, tok.lower(), region))
+            if ats == 'oracle' and prev and prev.get('ts', 0) >= t0:
+                return  # already checked in this run, as the site behind another candidate's URL name
             try:
                 rec = check(ats, tok, region, pacers, prev)
             except Exception as e:  # noqa: BLE001 - one bad board never stops the sweep
@@ -764,6 +798,7 @@ def main():
             save_ban(ats, pacers[ats].blocked)
             log(f'{ats}: rate-limited (Retry-After {pacers[ats].blocked}s); ban recorded in state/bans.json, rest left for later')
 
+    oracle_sibling_names(done.values())
     boards = []
     for (ats, low, region), r in done.items():
         if r.get('status') == 200 and r.get('jobs'):

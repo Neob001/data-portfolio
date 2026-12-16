@@ -393,19 +393,31 @@ async function fetchWorkdayBoard(board, { fetchJson, fetchText, now, skipName, m
   return { board, company_name: name, jobs, source_url: url, truncated, total, pages };
 }
 
-// Words a career site adds to the company's name ("Infoblox Careers", "VMIA External Career Site", "Careers at Heathrow").
-const ORACLE_SITE_WORDS = String.raw`(?:external |internal |global |official )?(?:(?:careers?|jobs?|recruit(?:ing|ment)|talent acquisition|candidate|employment)(?: (?:site|page|portal|website|web site|center|centre|section|opportunities|experience|careers?|jobs?))*|external)`;
-const ORACLE_SUFFIX_RX = new RegExp(String.raw`[\s\-–—:|,]+${ORACLE_SITE_WORDS}$`, 'i');
-const ORACLE_PREFIX_RX = /^(?:welcome to|careers? (?:at|with)|jobs? (?:at|with)|work(?:ing)? (?:at|for|with)|join)\s+/i;
-const ORACLE_NO_NAME_RX = new RegExp(String.raw`^(?:(?:the |our |my )?${ORACLE_SITE_WORDS}|oracle recruiting(?: cloud)?|default|site|home|cx(?:_\d+)?|current opportunities|search jobs|job search)$`, 'i');
+// Words a career site adds to the company's name ("Infoblox Careers", "Howden Career Site 1", "Careers | BXP"). The same rules are in
+// scripts/jobs_index/validate_boards.py (oracle_company_name); both are tested on the same names.
+const ORACLE_SITE_WORDS = String.raw`(?:external |internal |global |official |corporate )?(?:(?:careers?|jobs?|(?:e-)?recruit(?:ing|ment)|talent acquisition|candidate|employment)(?: (?:site|page|portal|website|web site|center|centre|section|search|listings?|openings|opportunities|experience|external|system|team|careers?|jobs?))*|(?:external|volunteer) site|external)`;
+const ORACLE_SITE_NAME_RX = [
+  [/^(?:welcome to|(?:careers?|jobs?) (?:at|with|@)|work(?:ing)? (?:at|for|with)|join)\s+/i, ''],
+  [new RegExp(String.raw`^(?:${ORACLE_SITE_WORDS})\s*[|:@\-–—]\s*(?=\S)`, 'i'), ''], // "Careers | BXP"
+  [/^candidate experience site\s+/i, ''],
+  [/(\S)[\s\-–—:|_]+(?:official |external )?(?:careers?|candidate experience|recruitment)(?: external)? sites?\b.*$/i, '$1'], // "Mayo Career Site US"
+  [new RegExp(String.raw`(\S)[\s\-–—:|,]+${ORACLE_SITE_WORDS}$`, 'i'), '$1'],
+  [/(\S)[\s\-–—:|]+(?:NEW|ORC|human resources(?: team)?|minimal(?: template)?)$/, '$1'],
+];
+const ORACLE_NO_NAME_RX = new RegExp(String.raw`^(?:(?:the |our |my )?${ORACLE_SITE_WORDS}|oracle recruiting(?: cloud)?|default|site|home(?: page)?|cx(?:_\d+)?|(?:current|our) (?:opportunities|vacancies)|search jobs|find jobs`
+  + String.raw`|new applicants|all(?: community)?|global|generic|join|early|americas|asia|apac/emea|mexico|campus|lateral|corporate|enterprise wide|human resources(?: team)?|my ?hr|partners?|providers|service center|schools?`
+  + String.raw`|(?:student|intern|volunteer|graduate|professional|experienced professional)s?|internships?|student casual|staff and faculty|(?:substitute|classroom|special education)? ?teaching(?: and support)?|school support|skilled craft|office administration`
+  + String.raw`|social worker|psychologist|paraprofessional|occupational therapist|speech language pathologist)$`, 'i');
 
-/** Site name (og:site_name) -> company name, or null when it names no company ("External Career Site"). */
+/** Site name (og:site_name) -> company name, or null when it names no company ("External Career Site", "Students"). */
 export function oracleCompanyName(siteName) {
   let t = clean(String(siteName ?? '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"'));
-  if (!t) return null;
-  t = t.replace(ORACLE_PREFIX_RX, '');
-  for (let i = 0; i < 2 && ORACLE_SUFFIX_RX.test(t) && !ORACLE_NO_NAME_RX.test(t); i += 1) t = t.replace(ORACLE_SUFFIX_RX, '');
-  t = clean(t.replace(/[!.\s|:,\-–—]+$/, ''));
+  for (let i = 0; i < 3 && t && !ORACLE_NO_NAME_RX.test(t); i += 1) {
+    const before = t;
+    for (const [rx, to] of ORACLE_SITE_NAME_RX) if (!ORACLE_NO_NAME_RX.test(t)) t = t.replace(rx, to);
+    t = t.replace(/[!.\s|:,\-–—]+$/, '').trim();
+    if (t === before) break;
+  }
   return !t || t.length < 2 || ORACLE_NO_NAME_RX.test(t) ? null : t;
 }
 
