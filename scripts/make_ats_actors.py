@@ -318,11 +318,11 @@ FAMILY = {
         "slug": "workday-jobs-api",
         "name": "Workday",
         "title": "Workday Jobs API — Search Workday Career Sites",
-        "description": f"Search open jobs on {WORKDAY_BOARDS // 1000:,},000+ Workday career sites (NVIDIA, Salesforce, Adobe, Intel…) by keyword, "
-                       "location and remote, or read any myworkdayjobs.com site live. Full descriptions. $2 per 1,000 jobs.",
+        "description": "Search open jobs on the Workday career sites of large employers by keyword, location and remote. Title, company, "
+                       "location, date and apply link as JSON; full descriptions only where Workday allows it. $2 per 1,000 jobs.",
         "seoTitle": "Workday Jobs API: Workday Job Scraper (myworkdayjobs)",
-        "seoDescription": "Search Workday career sites (myworkdayjobs.com) by keyword, location and remote, with full "
-                          "descriptions, or read any Workday site live. $2 per 1,000 jobs.",
+        "seoDescription": "Search Workday career sites (myworkdayjobs.com) by keyword, location and remote: title, company, "
+                          "location, date and apply link. $2 per 1,000 jobs.",
         "boards": WORKDAY_BOARDS, "jobs": WORKDAY_JOBS,
         "examples": WORKDAY_EXAMPLES,
         "company_example": ["NVIDIA", "Salesforce"],

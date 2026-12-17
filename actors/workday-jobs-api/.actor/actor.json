@@ -2,7 +2,7 @@
   "actorSpecification": 1,
   "name": "workday-jobs-api",
   "title": "Workday Jobs API — Search Workday Career Sites",
-  "description": "Search open jobs on 4,000+ Workday career sites (NVIDIA, Salesforce, Adobe, Intel…) by keyword, location and remote, or read any myworkdayjobs.com site live. Full descriptions. $2 per 1,000 jobs.",
+  "description": "Search open jobs on the Workday career sites of large employers by keyword, location and remote. Title, company, location, date and apply link as JSON; full descriptions only where Workday allows it. $2 per 1,000 jobs.",
   "version": "0.1",
   "buildTag": "latest",
   "input": "../INPUT_SCHEMA.json",

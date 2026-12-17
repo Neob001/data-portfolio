@@ -2,7 +2,7 @@
 
 <!-- factpipe:hero:start -->
 
-**Search open jobs on the Workday career sites of large employers by keyword, location and remote. Title, company, location, date and apply link as flat JSON; full descriptions only where Workday allows it. $2 per 1,000 jobs.**
+**Search open jobs on the Workday career sites of large employers by keyword, location and remote. Title, company, location, date and apply link as JSON; full descriptions only where Workday allows it. $2 per 1,000 jobs.**
 
 | Title | Company | Locations | Workplace | Employment |
 |---|---|---|---|---|
