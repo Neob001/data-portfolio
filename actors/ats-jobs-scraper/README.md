@@ -97,7 +97,7 @@ One flat record per job opening:
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |
 | `maxResults` | integer | Default 100 |
 | `maxPerCompany` | integer | Optional cap on jobs from any one company (prefill 3), so a single employer posting many near-identical roles can't fill your results |
-| `includeDescription` | boolean | Default `true`: full description fetched live from the ATS for each delivered job |
+| `includeDescription` | boolean | Default `true`: full description fetched live from the ATS for each delivered job. Mostly missing for Workday jobs at the moment (see FAQ) |
 | `sinceLastRun` | boolean | Only jobs not delivered by an earlier run with the same filters |
 | `companyUrls` | string[] | **Live mode**: board URLs or `ats:token` strings, fetched directly from the ATS (the `ats` selection does not apply to them) |
 
@@ -187,7 +187,7 @@ These Actors search the same daily index of 730,000+ open jobs from 15,000+ comp
 - [Greenhouse Jobs API](https://apify.com/factpipe/greenhouse-jobs-api): every Greenhouse job board in one search.
 - [Lever Jobs API](https://apify.com/factpipe/lever-jobs-api): every Lever job board, with salary where published.
 - [Ashby Jobs API](https://apify.com/factpipe/ashby-jobs-api): every Ashby job board: startup and AI jobs, with salary where published.
-- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): thousands of Workday career sites of large employers (NVIDIA, Salesforce, Adobe…), with full descriptions.
+- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): jobs from the Workday career sites of large employers: title, company, location, date and apply link.
 - [Bulk Job Postings Feed](https://apify.com/factpipe/jobs-bulk-feed): every new job every day as one bulk feed, no search needed.
 - [Expired Jobs Checker](https://apify.com/factpipe/expired-jobs-checker): is a job posting still open? Open/closed per job ID or URL.
 
@@ -198,6 +198,9 @@ No. These are the public job-board APIs that power each company's careers page. 
 
 **How do I find a company's board token?**
 It is the last part of the careers-page URL: `job-boards.greenhouse.io/`**`gitlab`**, `jobs.lever.co/`**`acme`**. Or just type the company name in `companies`.
+
+**Why do most Workday jobs have no description?**
+Since November 2026, Workday refuses most requests from cloud servers, and we do not work around that. Workday jobs still come with title, company, location, date and apply link, at the normal price, with `description_status: "unavailable"`. Reading a Workday site live (`companyUrls`) is refused most of the time too; a refused site returns no jobs and costs nothing.
 
 **How fresh is the data?**
 The index is rebuilt daily. With `includeDescription` on (the default), every delivered job is re-checked live against the ATS during your run. Live mode (`companyUrls`) always reads the ATS directly.

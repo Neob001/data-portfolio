@@ -69,7 +69,7 @@ One flat record per job opening:
 - Salary fields come from the ATS's structured compensation (Ashby, Lever, Recruitee, Personio) or, when it has none, from pay stated in the description text (`salary_source` says which). They are never estimated.
 - `country_codes` are ISO 3166 alpha-2 codes. They come from the ATS's own country fields where available, and are otherwise inferred from the location text on a best-effort basis.
 - `duplicate_sources` lists the other `job_id`s of the same opening. Example: a company that still has an old board live after switching ATS. Each opening is delivered and charged once.
-- `description_text` is fetched **live from the company's ATS** for each delivered job (see below). `description_status` is `included`, `not_requested` (when `includeDescription: false`) or `unavailable` (the ATS could not be reached, or the posting has no text).
+- `description_text` is fetched **live from the company's ATS** for each delivered job (see below). `description_status` is `included`, `not_requested` (when `includeDescription: false`) or `unavailable` (the ATS could not be reached or refused the request, or the posting has no text). **Most Workday jobs are `unavailable` at the moment** (see Descriptions).
 - `match_score` (0–100) and `matched_in` (`title`, `department` or `description`) show why a job matched your keywords. Both are `null` when you search without keywords.
 - **No personal data.** Recruiter and hiring-manager fields are never copied. In descriptions, e-mail addresses, phone numbers and names in contact lines ("Questions? Call Jane on …") are replaced with `[… redacted]`.
 
@@ -120,6 +120,8 @@ More keywords matched means a higher score inside each band. Among equal scores,
 
 **Descriptions.** For every job it is about to deliver, the Actor fetches the description from the ATS. A single API call per company returns all of that company's jobs, so 100 jobs from 20 companies cost 20 calls. Lever and Workable calls are spaced out to respect their limits. A side benefit: a job the employer closed after the nightly build is detected and skipped, not delivered or charged. If a company's ATS can't be reached, the job is still delivered with `description_status: "unavailable"`.
 
+**Workday descriptions are mostly missing.** Since November 2026, Workday refuses most requests from cloud servers, including the ones this Actor runs on, and we do not work around that. Workday jobs still come with title, company, location, date and apply link, at the normal price, but most have no description and are not re-checked during your run. If you need a description for every job, leave `workday` out of `ats`.
+
 **Live mode.** With `companyUrls` it fetches those boards live instead of using the index.
 
 **Fallback.** If the index is ever unreachable, the run falls back to live-fetching a small set of large boards, so a scheduled run never fails empty.
@@ -158,7 +160,7 @@ Search-index build of 2026-10-10:
 | Recruitee | 12,819 |
 | **Total** | **731,924** from **15,339** company job boards (after collapsing 53,189 duplicate listings) |
 
-Workday sites contribute their newest 500 jobs each to the index; read a Workday site live (`companyUrls`) for all of its jobs.
+Workday sites contribute their newest 500 jobs each to the index. Workday limits how many sites we can read per day, so sites take turns, and a site's jobs stay in the index for up to 7 days after it was last read. Reading a Workday site live (`companyUrls`) is refused most of the time at the moment; a refused site returns no jobs and costs nothing.
 
 **Personio and Teamtailor** (added 2026-10-14): 2,397 Personio and 1,956 Teamtailor career sites with open jobs (22,853 and 39,070 listed jobs) are in the directory and join the search index with its nightly build. Until a platform's first build, a search limited to it reads a few built-in boards live; any Personio or Teamtailor board also works in live mode (`companyUrls`).
 
@@ -203,7 +205,7 @@ These Actors search the same daily index of 730,000+ open jobs from 15,000+ comp
 - [Greenhouse Jobs API](https://apify.com/factpipe/greenhouse-jobs-api): every Greenhouse job board in one search.
 - [Lever Jobs API](https://apify.com/factpipe/lever-jobs-api): every Lever job board, with salary where published.
 - [Ashby Jobs API](https://apify.com/factpipe/ashby-jobs-api): every Ashby job board: startup and AI jobs, with salary where published.
-- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): thousands of Workday career sites of large employers (NVIDIA, Salesforce, Adobe…), with full descriptions.
+- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): jobs from the Workday career sites of large employers: title, company, location, date and apply link.
 - [Bulk Job Postings Feed](https://apify.com/factpipe/jobs-bulk-feed): every new job every day as one bulk feed, no search needed.
 - [Expired Jobs Checker](https://apify.com/factpipe/expired-jobs-checker): is a job posting still open? Open/closed per job ID or URL.
 - [Companies by Technology](https://apify.com/factpipe/companies-by-technology): companies whose job posts name a technology, $15 per 1,000 companies
@@ -214,7 +216,7 @@ These Actors search the same daily index of 730,000+ open jobs from 15,000+ comp
 We don't scrape any job site. Every job comes from the employer's own applicant tracking system, through the official public API that also powers the company's careers page. That makes the data first-party and current: a job is gone from the feed once the employer closes it. It also carries the direct apply link, and there are no reposts, recruiter spam or login walls. There is no ban risk and no proxy cost, which is why it costs $7 per 1,000 jobs.
 
 **How fresh is the data?**
-The search index is rebuilt daily. With `includeDescription` on (the default), every delivered job is re-checked live against the employer's ATS during your run, and closed jobs are dropped. `fetched_at` is when the index read that board, and `posted_at` is the employer's own publish date.
+The search index is rebuilt daily. With `includeDescription` on (the default), every delivered job is re-checked live against the employer's ATS during your run, and closed jobs are dropped (most Workday jobs cannot be re-checked at the moment). `fetched_at` is when the index read that board, and `posted_at` is the employer's own publish date.
 
 **Does keyword search cover the whole description?**
 It covers the title, department, team and the first ~1,500 characters of each description, which is usually the role summary and the first requirements. Words that appear in most of one company's postings (its "About us" boilerplate) are matched per company. Use `keywordScope: "title"` for strict title searches.

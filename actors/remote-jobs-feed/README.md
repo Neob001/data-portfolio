@@ -97,13 +97,15 @@ One flat record per remote job opening:
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |
 | `maxResults` | integer | Default 100 |
 | `maxPerCompany` | integer | Optional cap on jobs from any one company (prefill 3), so a single employer posting many near-identical roles can't fill your results |
-| `includeDescription` | boolean | Default `true`: full description fetched live from the ATS for each delivered job |
+| `includeDescription` | boolean | Default `true`: full description fetched live from the ATS for each delivered job. Mostly missing for Workday jobs at the moment |
 | `sinceLastRun` | boolean | Only jobs not delivered by an earlier run with the same filters |
 | `companyUrls` | string[] | Live mode: fetch these job boards directly (remote jobs only) |
 
 **How regions work.** A region is a list of country codes plus the words postings use for it. "Europe" matches jobs located in any European country, and jobs whose location says "Europe", "EU", "EMEA" or "CET". Country codes come from the ATS or from the location text ("Remote (US)" → US). Every region also includes jobs open worldwide ("Remote - Anywhere", "Worldwide", "Global"). For strict country matching, use `locations: ["US"]` instead.
 
 **How it works.** The Actor searches a compact search index of every job board in our directory, rebuilt daily from the ATS APIs, and downloads only the parts that can match your filters. With keywords, it ranks every matching job before delivering the top `maxResults`. It then fetches the full description live from each company's ATS, which also drops jobs closed since the nightly build (not delivered, not charged).
+
+**Workday:** since November 2026, Workday refuses most requests from cloud servers, and we do not work around that. Workday jobs still come with title, company, location, date and apply link, at the normal price, but most have no description (`description_status: "unavailable"`) and are not re-checked during your run.
 
 ## Pricing (pay per event)
 
@@ -171,7 +173,7 @@ These Actors search the same daily index of 730,000+ open jobs from 15,000+ comp
 - [Greenhouse Jobs API](https://apify.com/factpipe/greenhouse-jobs-api): every Greenhouse job board in one search.
 - [Lever Jobs API](https://apify.com/factpipe/lever-jobs-api): every Lever job board, with salary where published.
 - [Ashby Jobs API](https://apify.com/factpipe/ashby-jobs-api): every Ashby job board: startup and AI jobs, with salary where published.
-- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): thousands of Workday career sites of large employers (NVIDIA, Salesforce, Adobe…), with full descriptions.
+- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): jobs from the Workday career sites of large employers: title, company, location, date and apply link.
 - [Bulk Job Postings Feed](https://apify.com/factpipe/jobs-bulk-feed): every new job every day as one bulk feed, no search needed.
 - [Expired Jobs Checker](https://apify.com/factpipe/expired-jobs-checker): is a job posting still open? Open/closed per job ID or URL.
 

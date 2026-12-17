@@ -18,6 +18,8 @@
 
 Give it **any company website or careers page**: it finds the careers page, detects the job platform behind it and pulls every live job posting from that platform's **public job-board API or feed**. Eleven platforms are supported: **Greenhouse, Lever, Ashby, Workable, Recruitee, Workday, Personio, Teamtailor, JazzHR, Pinpoint and Oracle Recruiting Cloud** (incl. Teamtailor career sites on the company's own domain). No browser, no anti-bot fights: the same JSON and XML feeds the career pages themselves use. Direct board URLs (e.g. `boards.greenhouse.io/gitlab`) work too.
 
+**Workday:** since November 2026, Workday refuses most requests from cloud servers, and we do not work around that. The Actor still recognises Workday companies, but most of them return no jobs at the moment. The row then says why in `reason`, and you are not charged for it.
+
 ## Quick start
 
 1. Click **Start** with the three prefilled inputs: GitLab's Greenhouse board, Ramp's Ashby board and the Red Hat homepage (the Actor finds Red Hat's careers page and its Workday site). It finishes in under a minute.
@@ -185,7 +187,7 @@ This Actor fetches jobs live from the career pages you give it. For search acros
 - [Greenhouse Jobs API](https://apify.com/factpipe/greenhouse-jobs-api): every Greenhouse job board in one search.
 - [Lever Jobs API](https://apify.com/factpipe/lever-jobs-api): every Lever job board, with salary where published.
 - [Ashby Jobs API](https://apify.com/factpipe/ashby-jobs-api): every Ashby job board: startup and AI jobs, with salary where published.
-- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): thousands of Workday career sites of large employers (NVIDIA, Salesforce, Adobe…), with full descriptions.
+- [Workday Jobs API](https://apify.com/factpipe/workday-jobs-api): jobs from the Workday career sites of large employers: title, company, location, date and apply link.
 - [Bulk Job Postings Feed](https://apify.com/factpipe/jobs-bulk-feed): every new job every day as one bulk feed, no search needed.
 - [Expired Jobs Checker](https://apify.com/factpipe/expired-jobs-checker): is a job posting still open? Open/closed per job ID or URL.
 
