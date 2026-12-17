@@ -346,12 +346,15 @@ FAMILY = {
         "api": ("career-site job list", "https://www.workday.com/", "public career sites"),  # unused: `sources` below
         "api_host": "<company>.<wdN>.myworkdayjobs.com",
         "employment_note": "Normalized from the time type a Workday site shows in its job list (Full time, Part time). Many sites don't show one; their jobs are excluded when this is set.",
-        "fields_note": "`posted_at` is a **date derived from Workday's \"Posted N Days Ago\" label** when the site was read (UTC midnight; "
-                       "\"Posted 30+ Days Ago\" becomes 30 days before, meaning *30 days or more*, see the FAQ). Workday publishes "
-                       "no pay fields or department, so `department` and `team` are `null` and the `salary_*` fields come only from "
-                       "pay stated in the description text (`salary_source: \"description\"`), otherwise `null` (never estimated). `workplace_type` comes from the site's remote type where shown (Remote, Hybrid, Flex, On-site), "
-                       "otherwise from the location text, and `employment_type` from its time type. Lists name only the primary "
-                       "location of a multi-location job; with `includeDescription` the delivered row lists every location.",
+        "fields_note": (
+            '`posted_at` is a **date derived from Workday\'s "Posted N Days Ago" label** when the site was read (UTC '
+            'midnight; "Posted 30+ Days Ago" becomes 30 days before, meaning *30 days or more*, see the FAQ). Workday '
+            "publishes no pay fields or department, so `department` and `team` are `null` and the `salary_*` fields come "
+            'only from pay stated in the description text (`salary_source: "description"`), otherwise `null` (never '
+            "estimated). `workplace_type` comes from the site's remote type where shown (Remote, Hybrid, Flex, On-site), "
+            "otherwise from the location text, and `employment_type` from its time type. Lists name only the primary "
+            "location of a multi-location job; the row lists every location only when its description could be read "
+            '(`description_status: "included"`).'),
         "faq": [
             ("How is `posted_at` derived for Workday jobs?",
              "Workday career sites show a relative label instead of a date: \"Posted Today\", \"Posted Yesterday\", \"Posted 5 "
@@ -359,14 +362,22 @@ FAMILY = {
              "index, during your run in live mode): today, yesterday, 5 days earlier, and for \"30+\" exactly 30 days earlier, "
              "which means *30 days or more*. The date is set to UTC midnight, so it can be a day off around midnight in the "
              "employer's time zone. `postedWithinDays` and `sinceLastRun` use this date."),
+            ("Why is `description_text` empty?",
+             (
+                 "Because Workday refused the request. Since November 2026 its career sites answer most requests from cloud "
+                 'servers with HTTP 429 ("too many requests"), often already for robots.txt, and we do not read a site whose '
+                 "robots.txt we cannot check. We do not switch addresses or use other tricks to get around it. These rows have "
+                 '`description_status: "unavailable"` and cost the same as any other row. `job_url` opens the full posting in a '
+                 "browser.")),
             ("Which Workday URLs work in `companyUrls`?",
              "Any page of a public Workday career site on `myworkdayjobs.com` (with or without a locale such as `/en-US/`), a "
              "job URL (its whole site is read), or the `myworkdaysite.com/recruiting/<company>/<site>` form. Internal Workday "
              "tenants on `myworkday.com` need a login and are not supported."),
             ("Do keywords search Workday job descriptions?",
-             "In the daily index, keywords match job titles: Workday job lists carry no description. With `includeDescription` "
-             "(the default) every delivered job's full description is read live from its site. In live mode (`companyUrls`), "
-             "too, keywords match titles."),
+             (
+                 "In the daily index, keywords match job titles: Workday job lists carry no description. Descriptions are read "
+                 "after the search, and only where Workday allows it, so they never affect which jobs match. In live mode "
+                 "(`companyUrls`), too, keywords match titles.")),
             ("Do you respect robots.txt and rate limits?",
              "Yes. Before reading a Workday site we read its host's robots.txt and skip any site whose rules disallow its job "
              "pages or the JSON endpoint they load. Requests are spaced (one at a time per site; at most 4 per second across all "
@@ -395,23 +406,33 @@ FAMILY = {
         "pricing_rationale": "Per-ATS demand (LEARNINGS 2026-10-09): Workday 341 real users/30d, the largest per-ATS pool; the "
                              "leader fantastic-jobs covers Workday among 58 ATSs at $12/1k + $0.01/run. Same $2/1k as the J4 "
                              "family (owner J3 brief); publish and price pending owner approval.",
-        "intro": f"A **Workday jobs API** and **Workday job scraper** in one: search open jobs on **{WORKDAY_BOARDS:,} Workday career "
-                 "sites** (NVIDIA, Salesforce, Adobe, Intel…) by keyword, location, remote and posting date, and get flat, "
-                 "deduplicated JSON: title, company, locations, country codes, remote flag, posting date, apply link and full "
-                 "description. Paste any Workday career-site URL (\"https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite\") "
-                 "to read it live. **$2 per 1,000 jobs**, and you pay only for the jobs you get.",
-        "how_it_works": "**How it works.** Without `companyUrls`, the Actor searches a compact search index of the Workday career "
-                        "sites in our directory, rebuilt daily from each site's public job list, and downloads only the Workday "
-                        "parts of it for your date range. With keywords, it ranks every matching job before delivering the top "
-                        "`maxResults`. For each delivered job it then reads the full description live from the site (one request "
-                        "per job), which also drops jobs closed since the nightly build (not delivered, not charged). Until the "
-                        "index holds Workday jobs, a search reads a few built-in Workday sites live instead.",
-        "coverage": f"Directory of {WORKDAY_DIRECTORY_DATE}: **{WORKDAY_BOARDS:,} Workday career sites** listing **{WORKDAY_JOBS:,} open jobs**, "
-                    f"including {', '.join(WORKDAY_EXAMPLES)}. The search index keeps the newest {WORKDAY_INDEX_CAP:,} jobs of each site "
-                    "(about half of all listed jobs); live mode reads up to 2,000 per site.\n\nSites were discovered from Common Crawl's public URL index and validated "
-                    "against each site's own job list (at least one open job, and robots.txt allows reading it). They join the "
-                    "daily search index with its nightly build. Any other Workday career site works in live mode through "
-                    "`companyUrls`.",
+        "intro": (
+            "A **Workday jobs API** and **Workday job scraper** in one: search open jobs on the **Workday career sites of "
+            "large employers** by keyword, location, remote and posting date, and get flat, deduplicated JSON: title, "
+            "company, locations, country codes, remote flag, posting date and apply link. **$2 per 1,000 jobs**, and you "
+            "pay only for the jobs you get.\n\n> **Please read first: most full descriptions are missing at the moment.** "
+            "Since November 2026, Workday refuses most requests from cloud servers, including the ones this Actor runs on. "
+            "We do not work around that. Search works as usual, but most jobs arrive without a description "
+            '(`description_status: "unavailable"`) at the normal price, and reading a Workday site live (`companyUrls`) '
+            "often returns nothing. Try a small run first (`maxResults: 20`). If you need descriptions for every job, "
+            "choose another platform in the [Jobs Feed API](https://apify.com/factpipe/ats-jobs-feed)."),
+        "how_it_works": (
+            "**How it works.** Without `companyUrls`, the Actor searches a compact search index of the Workday career "
+            "sites in our directory, rebuilt daily from each site's public job list, and downloads only the Workday parts "
+            "of it for your date range. With keywords, it ranks every matching job before delivering the top `maxResults`. "
+            "For each delivered job it then tries to read the full description live from the site (one request per job). "
+            "When Workday answers, a job closed since the site was last read is dropped (not delivered, not charged). When "
+            "Workday refuses, the job is delivered as it stands in the index, without a description. Until the index holds "
+            "Workday jobs, a search reads a few built-in Workday sites live instead."),
+        "coverage": (
+            "Our directory lists about 4,800 Workday career sites, but **the search index holds only part of them on any "
+            "given day**. Workday limits how many sites we can read per day, so sites take turns, and a site's jobs stay "
+            "in the index for up to 7 days after it was last read. An employer you find today can be missing next week, "
+            "and the other way round. The index keeps the newest 500 jobs of each site.\n\nSites were discovered from Common "
+            "Crawl's public URL index and validated against each site's own job list (at least one open job, and "
+            "robots.txt allows reading it). They join the daily search index with its nightly build. Any other Workday "
+            "career site can be tried in live mode through `companyUrls`, but Workday refuses most of these reads at the "
+            "moment. A refused site returns no jobs and costs nothing."),
         "sources": "Only the public career sites employers publish on Workday (`<company>.<wdN>.myworkdayjobs.com/<site>`): the "
                    "same job list and job pages any visitor sees, read through the JSON endpoint those pages load. Before reading "
                    "a site we check its host's robots.txt (career sites allow `/<site>/`; a site whose rules disallow its job pages "
@@ -425,6 +446,16 @@ FAMILY = {
                        "`Retry-After`), a polite global request rate, a time budget per site so a 2,000-job site never stalls a "
                        "run, a `RUN_SUMMARY` record on every run, and a built-in live fallback if the search index is unreachable "
                        "or has no Workday jobs yet.",
+        # Workday refuses most requests from cloud servers since 2026-11 (measured 2026-12-17).
+        "description_note": (
+            "Default `true`: tries to read each delivered job's full description live from Workday. Most attempts are "
+            "refused at the moment; the job is then delivered, and charged, without it (`description_status: "
+            '"unavailable"`)'),
+        "freshness": (
+            "The index is rebuilt daily, but each Workday site in it was last read between 0 and 7 days ago. With "
+            "`includeDescription` on (the default), the Actor tries to re-check every delivered job live; Workday refuses "
+            "most of these checks at the moment, so a few delivered jobs may already be closed."),
+        "no_text_note": ", which is the case for most Workday jobs at the moment",
     },
 }
 
@@ -1043,7 +1074,7 @@ One flat record per job opening, from a real run:
 - `duplicate_sources` lists other `job_id`s of the same opening (for example a company with two boards). Each opening is delivered and charged once.
 - **No personal data.** Recruiter and hiring-manager fields are never copied, and contact details in descriptions are replaced with `[… redacted]`.
 
-**Enrichment (deterministic, no AI).** Every job gets `seniority` (`intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`), read from the title by fixed rules, including common German, French, Spanish, Dutch and Portuguese markers. It is `null` when the title has no level marker ("Software Engineer"): no guessing. When the run reads the job's full description (`includeDescription`, the default), the text also gives `years_experience_min` ("3+ years", "3–5 years" → 3), `visa_sponsorship` (`true` when offered, `false` when ruled out, `null` when not mentioned) and, for jobs without structured pay, the pay stated in the text (`salary_source: "description"`; the ATS's own pay fields are `structured` and never overwritten). Without the description these three stay `null`. Same input, same output: no language model, no estimates.
+**Enrichment (deterministic, no AI).** Every job gets `seniority` (`intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`), read from the title by fixed rules, including common German, French, Spanish, Dutch and Portuguese markers. It is `null` when the title has no level marker ("Software Engineer"): no guessing. When the run reads the job's full description (`includeDescription`, the default), the text also gives `years_experience_min` ("3+ years", "3–5 years" → 3), `visa_sponsorship` (`true` when offered, `false` when ruled out, `null` when not mentioned) and, for jobs without structured pay, the pay stated in the text (`salary_source: "description"`; the ATS's own pay fields are `structured` and never overwritten). Without the description these three stay `null`[[NO_TEXT_NOTE]]. Same input, same output: no language model, no estimates.
 
 ## Use cases
 
@@ -1066,7 +1097,7 @@ One flat record per job opening, from a real run:
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |
 | `maxResults` | integer | Default 100 |
 | `maxPerCompany` | integer | Optional cap on jobs from any one company (prefill 3), so a single employer posting many near-identical roles can't fill your results |
-| `includeDescription` | boolean | Default `true`: full description fetched live from [[NAME]] for each delivered job |
+| `includeDescription` | boolean | [[DESCRIPTION_NOTE]] |
 | `sinceLastRun` | boolean | Only jobs not delivered by an earlier run with the same filters |
 | `companyUrls` | string[] | **Live mode**: [[NAME]] board URLs or tokens, fetched directly from [[NAME]]. URLs of other platforms are ignored with a warning |
 
@@ -1124,7 +1155,7 @@ All of these Actors search the same daily index of open jobs from 10,000+ compan
 [[TOKEN_ANSWER]]
 
 **How fresh is the data?**
-The index is rebuilt daily. With `includeDescription` on (the default), every delivered job is re-checked live against [[NAME]] during your run. Live mode (`companyUrls`) always reads [[NAME]] directly.
+[[FRESHNESS]]
 
 [[FAQ]]
 
@@ -1159,7 +1190,7 @@ FAMILY_LINK_TEXT = {
     "greenhouse": "every Greenhouse job board in one search.",
     "lever": "every Lever job board, with salary where published.",
     "ashby": "every Ashby job board: startup and AI jobs, with salary where published.",
-    "workday": "every Workday career site in our directory (large employers), or any Workday site live.",
+    "workday": "jobs from the Workday career sites of large employers: title, company, location, date and apply link.",
 }
 
 
@@ -1216,6 +1247,10 @@ def readme(platform, cfg):
         SLUG=cfg["slug"], KEYWORD_TEXT=cfg["keywords"][0],
         COMPANY_EXAMPLE_JSON=json.dumps(cfg["company_example"]),
         SAMPLE=readme_sample(cfg), FIELDS_NOTE=cfg["fields_note"],
+        DESCRIPTION_NOTE=cfg.get("description_note", f"Default `true`: full description fetched live from {cfg['name']} for each delivered job"),
+        FRESHNESS=cfg.get("freshness", "The index is rebuilt daily. With `includeDescription` on (the default), every delivered job is re-checked "
+                          f"live against {cfg['name']} during your run. Live mode (`companyUrls`) always reads {cfg['name']} directly."),
+        NO_TEXT_NOTE=cfg.get("no_text_note", ""),
         USE_CASES="\n".join(f"- {u}" for u in cfg["use_cases"]),
         TOKEN_NAME=cfg["token_example"][0], TOKEN=cfg["token_example"][1], EMPLOYMENT_NOTE=cfg["employment_note"],
         URL_FORMS="\n".join(f"| {a} | {b} |" for a, b in cfg["url_forms"]),
