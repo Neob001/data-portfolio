@@ -2,7 +2,7 @@
 
 <!-- factpipe:hero:start -->
 
-**Search 450,000+ live openings from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint job boards. Deduplicated JSON with salary, remote and location filters. $7 per 1,000 jobs.**
+**Search 450,000+ live openings from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR, Pinpoint and Oracle job boards. Deduplicated JSON with salary, remote and location filters. $7 per 1,000 jobs.**
 
 | Title | Company | Locations | Workplace | Salary min |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@
 
 <!-- factpipe:hero:end -->
 
-Search **live job openings from 16,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR and Pinpoint. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$7 per 1,000 jobs** plus $0.01 per run that returns at least one job. Runs with no results are free.
+Search **live job openings from 16,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR, Pinpoint and Oracle Recruiting Cloud. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$7 per 1,000 jobs** plus $0.01 per run that returns at least one job. Runs with no results are free.
 
 ## Quick start
 
@@ -95,7 +95,7 @@ One flat record per job opening:
 | `remote` | `any` \| `remote_only` \| `onsite_only` | `onsite_only` excludes jobs marked remote |
 | `postedWithinDays` | integer | First published within the last N days |
 | `companies` | string[] | Company names (`Datadog`) or board tokens (`datadog`, `greenhouse:datadog`) |
-| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `pinpoint`. Empty = all |
+| `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `oracle`, `pinpoint`. Empty = all |
 | `departments` | string[] | Substring match on department or team |
 | `employmentTypes` | string[] | `full_time`, `part_time`, `contract`, `temporary`, `internship`, `other` |
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |
@@ -162,6 +162,8 @@ Workday sites contribute their newest 500 jobs each to the index; read a Workday
 
 **Personio and Teamtailor** (added 2026-10-14): 2,397 Personio and 1,956 Teamtailor career sites with open jobs (22,853 and 39,070 listed jobs) are in the directory and join the search index with its nightly build. Until a platform's first build, a search limited to it reads a few built-in boards live; any Personio or Teamtailor board also works in live mode (`companyUrls`).
 
+**Oracle Recruiting Cloud** (added 2026-12): public career sites of employers that recruit with Oracle's HR cloud (`<company>.fa.<region>.oraclecloud.com`), many of them hospitals, banks, universities and public bodies. They join the directory as they are validated and the search index with its nightly build, with the newest 2,000 jobs of each site. Their job lists carry a title, locations, the posting date and often a one-line summary, so keyword search matches those; the full description is read live for each delivered job. Until the platform's first build, a search limited to it reads a few built-in boards live; any Oracle career site also works in live mode (`companyUrls`).
+
 **JazzHR and Pinpoint** (added 2026-11-16): about 7,450 JazzHR companies (108,000 live jobs in JazzHR's public job sitemaps) and Pinpoint career sites join the directory as they are validated and the search index with its nightly build. JazzHR career pages list title and location; the posting date, description and published pay come from each job's page. Until a platform's first build, a search limited to it reads a few built-in boards live; any JazzHR or Pinpoint board also works in live mode (`companyUrls`).
 
 **Himalayas** (a remote job board) was included for a few days in December 2026 and no longer is: every job now comes from an employer's own job board. The `ats` value `himalayas` is still accepted, so saved inputs keep working, but it returns no jobs.
@@ -185,6 +187,7 @@ Only official, public, unauthenticated job-board APIs and feeds that the ATS ven
 | Personio | [XML job feed](https://developer.personio.de/docs/retrieving-open-job-positions) (`<company>.jobs.personio.de/xml`) | Published by Personio for job portals and company sites. Each host's robots.txt is read first and only a text/plain file allowing `/xml` and `/job/` counts; a company that disallows it is never read |
 | Teamtailor | Career-site RSS feed (`<company>.teamtailor.com/jobs.rss`) | The jobs feed each career site links for its visitors (`rel="alternate"`), no Teamtailor API or login. robots.txt checked per host first (career sites disallow only `/app/`, `/messages/` and similar) |
 | JazzHR | Career page (`<company>.applytojob.com/apply`) and the schema.org JobPosting data on each job page | The public career page each company publishes, and the structured data its job pages publish for search engines; companies come from JazzHR's public job sitemaps. robots.txt checked per host first (it disallows only `/cb`). [Employ's terms](https://www.employinc.com/jazzhr-terms-of-service/) are a customer agreement with no clause on reading published jobs |
+| Oracle Recruiting Cloud | Public career sites (`<company>.fa.<region>.oraclecloud.com/hcmUI/CandidateExperience/.../sites/<site>`) | Not a vendor-documented public API: the job list and job pages each site loads for its visitors, no login. Each host's robots.txt is checked first; a host that refuses it is never read. Contact and hiring-manager fields are never requested |
 | Pinpoint | Postings feed (`<company>.pinpointhq.com/postings.json`) | The JSON each career site serves for its visitors, no login. robots.txt checked per company: a company that disallows it is never read, and single postings a company disallows are skipped |
 
 SmartRecruiters is deliberately **not** included, because its API host's robots.txt disallows automated access. BambooHR is **not** included either: its Terms of Service forbid using any robot or spider to monitor or copy content from the service, which hosts its customers' careers pages.
@@ -217,7 +220,7 @@ The search index is rebuilt daily. With `includeDescription` on (the default), e
 It covers the title, department, team and the first ~1,500 characters of each description, which is usually the role summary and the first requirements. Words that appear in most of one company's postings (its "About us" boilerplate) are matched per company. Use `keywordScope: "title"` for strict title searches.
 
 **Which companies are covered?**
-About 15,000 company job boards with open jobs on Greenhouse, Lever, Ashby, Workable, Recruitee and Workday, plus the Personio and Teamtailor career sites added in October 2026 and JazzHR and Pinpoint in November 2026 (see Coverage). They were discovered from Common Crawl's public URL index and each was validated against its ATS API or feed. Use `companies` to restrict the search, or `companyUrls` for any board that isn't indexed.
+About 15,000 company job boards with open jobs on Greenhouse, Lever, Ashby, Workable, Recruitee and Workday, plus the Personio and Teamtailor career sites added in October 2026, JazzHR and Pinpoint added in November 2026, and Oracle Recruiting Cloud in December 2026 (see Coverage). They were discovered from Common Crawl's public URL index and each was validated against its ATS API or feed. Use `companies` to restrict the search, or `companyUrls` for any board that isn't indexed.
 
 **Why do some jobs have no salary?**
 Only some employers publish pay: as structured ranges (mostly Ashby, Lever, Recruitee, Personio, Pinpoint and JazzHR) or as a stated range in the description, such as US pay-transparency ranges on Greenhouse. The first is `salary_source: "structured"`, the second `"description"` (read with fixed rules, only when the run reads the description). Pay is never estimated: a job that states none has `null` salary fields.

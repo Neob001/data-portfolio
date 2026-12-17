@@ -107,7 +107,7 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 
 ## Coverage
 
-The nightly index holds **450,000+ open jobs from 16,000+ career sites**. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. **Workday** career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it ("Salesforce Administrator", "SAP FICO Consultant"); `jobs_with_text` shows this per company. JazzHR descriptions are filled in over several nights.
+The nightly index holds **450,000+ open jobs from 16,000+ career sites**. Descriptions are read for Greenhouse, Lever, Ashby, Workable, Recruitee, Personio, Teamtailor and Pinpoint jobs. **Workday** career sites (about half of all jobs, mostly large employers) list titles only, so for them a technology is found only when the job title names it ("Salesforce Administrator", "SAP FICO Consultant"); `jobs_with_text` shows this per company. **Oracle Recruiting Cloud** career sites list titles and a one-line summary only, so the same applies to them. JazzHR descriptions are filled in over several nights.
 
 A technology named in a job post means the company works with it, plans to, or (for agencies and consultancies) serves clients who do; it is a signal, not an audited inventory.
 

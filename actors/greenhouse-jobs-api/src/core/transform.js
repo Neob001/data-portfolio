@@ -4,10 +4,12 @@ import { clean, cleanDescription, snippetOf, normKey, companyKey, decodeEntities
 import { countryCodes } from './geo.js';
 import { parseXml, child, childrenOf, textOf } from './xml.js';
 
-export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint'];
+export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'oracle', 'pinpoint'];
 // Platforms whose boards are career sites rather than documented JSON APIs: robots.txt of the board's host is
 // read (Accept: text/plain) and must allow the paths we read BEFORE any other request to that host.
-export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint'];
+export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle'];
+// Platforms whose list has no descriptions: each delivered job gets one detail call (detailUrlFor / parseJobDetail).
+export const DETAIL_ATS = ['workday', 'oracle'];
 // Job boards read through their own public API (not an employer's ATS board). Their jobs live in a separate part of
 // the index (manifest.agg, see index_format.js) that only Actors opting in read; ATS_LIST stays employer boards only.
 export const AGGREGATOR_SOURCES = ['himalayas'];
@@ -57,6 +59,7 @@ export function parseBoardRef(ref) {
     const ats = explicit[1].toLowerCase();
     return withRegion({ ats, token: fixCase(ats, decodeURIComponent(explicit[3])) }, explicit[2] && ats === 'lever' ? 'eu' : null);
   }
+  if (/\.oraclecloud\.com(?:[:/]|$)|^oracle:|^[a-z0-9][a-z0-9-]*\.fa(?:\.[a-z0-9.-]+)?\//i.test(s)) return parseOracleRef(s);
   if (/myworkday(?:jobs|site)\.com|^workday:|^[a-z0-9][a-z0-9-]*\.wd\d{1,3}\//i.test(s)) return parseWorkdayRef(s);
   for (const p of BOARD_PATTERNS) {
     const m = s.match(p.rx);
@@ -197,6 +200,79 @@ export function workdayTenantName(token) {
   return t.length <= 3 ? t.toUpperCase() : t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+// ------------------------------------------------------------------ Oracle Recruiting Cloud career sites
+// An Oracle "board" is one public career site of a customer pod (owner APPROVE 2026-12-16, Tier A):
+//   https://<pod>.fa[.<region>].oraclecloud.com/hcmUI/CandidateExperience/<lang>/sites/<site>[/job/<id>]
+// Token: "<pod>.fa.<region>/<site number>". <site> in a URL is the site number (CX, CX_1, CX_3001) or a name the customer
+// chose ("jobsearch"); the site's page names the number (data-sitenumber) and the company (og:site_name).
+// The page loads its jobs from the pod's REST resources recruitingCEJobRequisitions (list) and ...Details (one job).
+// A site number the pod does not know is NOT an error there: the pod answers with its default site's jobs. So a
+// pasted site is always resolved through its page first (fetchOracleBoard), and the index build drops a job a pod
+// already listed on another of its sites.
+// PERSONAL DATA (Tier C, owner condition): the detail resource also has ExternalContactName, ExternalContactEmail and
+// HiringManager. Every request names the fields it wants (`fields=`), so these are never sent to us, and the parsers
+// copy named fields only. Never add them, nor requisitionFlexFields (free customer-defined fields), to either list.
+const ORACLE_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){0,2}$/;
+const ORACLE_SITE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const ORACLE_NOT_SITES = /^hcm(?:ui|restapi)$/i; // first path segments of a pod
+const ORACLE_REST = '/hcmRestApi/resources/latest';
+export const ORACLE_LIST_FIELDS = ['Id', 'Title', 'PostedDate', 'PrimaryLocation', 'PrimaryLocationCountry', 'WorkplaceTypeCode', 'JobFamily',
+  'JobFunction', 'JobSchedule', 'ContractType', 'JobType', 'Department', 'ShortDescriptionStr'];
+export const ORACLE_DETAIL_FIELDS = ['Id', 'Title', 'ExternalDescriptionStr', 'ExternalResponsibilitiesStr', 'ExternalQualificationsStr',
+  'CorporateDescriptionStr', 'OrganizationDescriptionStr', 'ShortDescriptionStr', 'PrimaryLocation', 'PrimaryLocationCountry', 'JobSchedule',
+  'ContractType', 'JobType', 'WorkplaceTypeCode'];
+
+/** A site's own number ("CX", "CX_3001"), as opposed to a URL name that its page must resolve. */
+export const isOracleSiteNumber = (site) => /^CX(?:_\d+)?$/.test(String(site));
+
+function oracleBoard(host, site) {
+  let s;
+  try { s = decodeURIComponent(site); } catch { return null; }
+  const h = host.toLowerCase();
+  if (!ORACLE_HOST.test(h) || !ORACLE_SITE.test(s) || ORACLE_NOT_SITES.test(s)) return null;
+  return { ats: 'oracle', token: `${h}/${/^cx(?:_\d+)?$/i.test(s) ? s.toUpperCase() : s}` };
+}
+
+/**
+ * Oracle reference -> { ats: 'oracle', token } or null. Accepts any page of a career site (with or without the
+ * language segment), "oracle:<pod>.fa.<region>/<site>" and the bare token.
+ */
+export function parseOracleRef(ref) {
+  const s = String(ref ?? '').trim();
+  let m = s.match(/^(?:oracle:)?([a-z0-9][a-z0-9.-]*?)(?:\.oraclecloud\.com)?\/([^\s/?#]+)\/?$/i);
+  if (m) return oracleBoard(m[1], m[2]);
+  m = s.match(/^(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*)\.oraclecloud\.com(?::443)?\/hcmUI\/CandidateExperience\/(?:[a-z-]{2,10}\/)?sites\/([^\s/?#]+)/i);
+  return m ? oracleBoard(m[1], m[2]) : null;
+}
+
+/** "<pod>.fa.<region>/<site>" -> { pod, site, host } */
+export function oracleParts(token) {
+  const [pod, ...rest] = String(token).split('/');
+  return { pod: pod.toLowerCase(), site: rest.join('/'), host: `${pod.toLowerCase()}.oraclecloud.com` };
+}
+
+/** One page of a site's job list, newest first. Only ORACLE_LIST_FIELDS are requested. */
+export function oracleListUrl(board, offset = 0, limit = 200) {
+  const { host, site } = oracleParts(board.token);
+  return `https://${host}${ORACLE_REST}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations`
+    + `&fields=TotalJobsCount;requisitionList:${ORACLE_LIST_FIELDS.join(',')};requisitionList.secondaryLocations:Name,CountryCode`
+    + `&finder=findReqs;siteNumber=${encodeURIComponent(site)},limit=${limit},offset=${offset},sortBy=POSTING_DATES_DESC`;
+}
+
+/** Detail URL of one Oracle job, from its public job_url (.../sites/<site>/job/<id>). Only ORACLE_DETAIL_FIELDS are requested. */
+export function oracleDetailUrl(board, jobUrl) {
+  const { host, site } = oracleParts(board.token);
+  let id;
+  try { id = decodeURIComponent(new URL(jobUrl).pathname.match(/\/job\/([^/]+)/)?.[1] || ''); } catch { return null; }
+  if (!/^[A-Za-z0-9_-]{1,60}$/.test(id)) return null;
+  return `https://${host}${ORACLE_REST}/recruitingCEJobRequisitionDetails?onlyData=true&expand=secondaryLocations`
+    + `&fields=${ORACLE_DETAIL_FIELDS.join(',')};secondaryLocations:Name,CountryCode`
+    + `&finder=ById;Id=%22${encodeURIComponent(id)}%22,siteNumber=${encodeURIComponent(site)}`;
+}
+
+/** Detail call of a DETAIL_ATS job. */
+export const detailUrlFor = (board, jobUrl) => (board.ats === 'oracle' ? oracleDetailUrl(board, jobUrl) : workdayDetailUrl(board, jobUrl));
+
 // ------------------------------------------------------------------ Personio / Teamtailor career-site feeds
 // Personio: every career page <company>.jobs.personio.de (the same accounts answer on .jobs.personio.com)
 // publishes its open positions as XML at /xml, documented by Personio for job portals
@@ -217,6 +293,7 @@ const TT_REGIONAL = /^[a-z0-9][a-z0-9-]*\.[a-z]{2}$/;
 export function boardHost(board) {
   const t = String(board.token).toLowerCase();
   if (board.ats === 'workday') return workdayParts(board.token).host;
+  if (board.ats === 'oracle') return oracleParts(board.token).host;
   if (board.ats === 'personio') return `${t}.jobs.personio.de`;
   if (board.ats === 'teamtailor') return !t.includes('.') || TT_REGIONAL.test(t) ? `${t}.teamtailor.com` : t;
   if (board.ats === 'jazzhr') return `${t}.applytojob.com`;
@@ -233,6 +310,7 @@ export const personioEnglishUrl = (board) => `https://${boardHost(board)}/xml?la
 /** Paths a robots.txt must allow before we read a board of a robots-checked platform. */
 export function robotsPathsFor(board) {
   if (board.ats === 'workday') return workdayRobotsPaths(board);
+  if (board.ats === 'oracle') return [`${ORACLE_REST}/recruitingCEJobRequisitions`, `${ORACLE_REST}/recruitingCEJobRequisitionDetails`, '/hcmUI/CandidateExperience/'];
   if (board.ats === 'personio') return ['/xml', '/job/'];
   if (board.ats === 'teamtailor') return ['/jobs.rss', '/jobs.rss?offset=100', '/jobs/'];
   // JazzHR: the career page (job list) and the job pages under it. Pinpoint: the postings feed and job pages
@@ -262,6 +340,10 @@ export function apiUrlFor({ ats, token, region }) {
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/postings.json`;
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/xml`;
   if (ats === 'teamtailor') return `https://${boardHost({ ats, token })}/jobs.rss`;
+  if (ats === 'oracle') { // short form for source_url; the requests themselves are oracleListUrl / oracleDetailUrl
+    const { host, site } = oracleParts(token);
+    return `https://${host}${ORACLE_REST}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList&finder=findReqs;siteNumber=${site}`;
+  }
   if (ats === 'workday') {
     const { host, tenant, site } = workdayParts(token);
     return `https://${host}/wday/cxs/${tenant}/${encodeURIComponent(site)}/jobs`;
@@ -286,6 +368,10 @@ export function boardUrlFor({ ats, token, region }) {
   if (ats === 'ashby') return `https://jobs.ashbyhq.com/${encodeURIComponent(token)}`;
   if (ats === 'workable') return `https://apply.workable.com/${token}/`;
   if (ats === 'recruitee') return `https://${token}.recruitee.com/`;
+  if (ats === 'oracle') {
+    const { host, site } = oracleParts(token);
+    return `https://${host}/hcmUI/CandidateExperience/en/sites/${site}`;
+  }
   if (ats === 'workday') {
     const { host, site } = workdayParts(token);
     return `https://${host}/${site}`;
@@ -297,6 +383,7 @@ export function boardUrlFor({ ats, token, region }) {
 export function atsOfUrl(url) {
   const u = String(url);
   if (/\.myworkday(?:jobs|site)\.com\//.test(u)) return 'workday';
+  if (/^https?:\/\/[^/?#]+\.oraclecloud\.com[:/]/.test(u)) return 'oracle';
   if (/\.applytojob\.com\/|\/\/app\.jazz\.co\//.test(u)) return 'jazzhr';
   if (/\.pinpointhq\.com\//.test(u)) return 'pinpoint';
   if (/\.jobs\.personio\.(?:de|com)\//.test(u)) return 'personio';
@@ -593,6 +680,66 @@ export function parseWorkdayDetail(board, response) {
     country_codes: countryCodes(locations, hints),
   };
 }
+
+// ------------------------------------------------------------------ Oracle Recruiting Cloud normalizers
+const ORACLE_WORKPLACE = { ORA_ON_SITE: 'onsite', ORA_HYBRID: 'hybrid', ORA_REMOTE: 'remote' };
+const oraclePlaces = (j) => {
+  const more = (Array.isArray(j.secondaryLocations) ? j.secondaryLocations : []).filter((l) => l && typeof l === 'object');
+  return { locations: uniq([j.PrimaryLocation, ...more.map((l) => l.Name)]), hints: uniq([j.PrimaryLocationCountry, ...more.map((l) => l.CountryCode)]) };
+};
+const oracleEmployment = (j) => {
+  // Contract / job type first ("Intern", "Temporary"), then the schedule ("Full time"); a "Regular" contract says less than it.
+  const type = [j.JobType, j.ContractType].map(employmentType).find((t) => t && t !== 'other' && t !== 'full_time');
+  return type || employmentType(j.JobSchedule) || employmentType(j.JobType) || employmentType(j.ContractType);
+};
+
+/** Short employer texts only: a list entry has no description, its ShortDescriptionStr (contacts redacted) is the snippet. */
+function oracle(board, j, companyName) {
+  const id = clean(j?.Id);
+  if (!id || !/^[A-Za-z0-9_-]{1,60}$/.test(id) || !j.Title) return null;
+  const { locations, hints } = oraclePlaces(j);
+  const url = `${boardUrlFor(board)}/job/${id}`;
+  const job = finish(board, {
+    id,
+    title: j.Title,
+    company_name: companyName,
+    department: j.Department || j.JobFamily || j.JobFunction || null,
+    team: null,
+    employment_type: null,
+    workplace_type: ORACLE_WORKPLACE[j.WorkplaceTypeCode] || null,
+    locations,
+    country_hints: hints,
+    posted_at: j.PostedDate || null,
+    updated_at: null,
+    job_url: url,
+    apply_url: url,
+    description_text: null,
+  });
+  job.employment_type = oracleEmployment(j);
+  job.description_snippet = snippetOf(cleanDescription(j.ShortDescriptionStr));
+  return job;
+}
+
+/**
+ * Oracle job detail response -> like parseWorkdayDetail(): description (contacts redacted) and full location list.
+ * null: the pod has no such posting any more (HTTP 200 with no item) = closed. Named fields only, see PERSONAL DATA above.
+ */
+export function parseOracleDetail(board, response) {
+  if (!Array.isArray(response?.items)) throw schemaError('oracle', board.token);
+  const d = response.items[0];
+  if (!d) return null;
+  const parts = [d.ExternalDescriptionStr, d.ExternalResponsibilitiesStr, d.ExternalQualificationsStr, d.CorporateDescriptionStr, d.OrganizationDescriptionStr]
+    .filter((x) => typeof x === 'string' && x.trim());
+  const { locations, hints } = oraclePlaces(d);
+  return {
+    description_text: cleanDescription(parts.length ? parts.join('\n<br>\n') : d.ShortDescriptionStr),
+    locations,
+    country_codes: countryCodes(locations, hints),
+  };
+}
+
+/** Detail response of a DETAIL_ATS job -> { description_text, locations, country_codes }, or null when it is closed. */
+export const parseJobDetail = (board, response) => (board.ats === 'oracle' ? parseOracleDetail(board, response) : parseWorkdayDetail(board, response));
 
 // ------------------------------------------------------------------ Personio / Teamtailor normalizers
 // Personio position fields (developer.personio.de + real feeds): employmentType permanent | intern | trainee |
@@ -973,6 +1120,19 @@ export function parseBoard(board, response, { fetchedAt = new Date() } = {}) {
     }
     return { company_name: null, jobs };
   }
+  if (ats === 'oracle') {
+    // One list page, or several pages' entries merged into one. An answer without the list is not the documented shape.
+    const search = response?.items?.[0];
+    list = search?.requisitionList;
+    if (!Array.isArray(list)) throw schemaError(ats, token);
+    const jobs = [];
+    for (const raw of list) {
+      let job = null;
+      try { job = oracle(board, raw, null); } catch { job = null; }
+      if (job && job.title && job.job_url) jobs.push(job);
+    }
+    return { company_name: null, jobs: mergeSameJobId(jobs), total: Number(search.TotalJobsCount) || 0, items: list.length };
+  }
   if (ats === 'personio' || ats === 'teamtailor') {
     const root = feedRoot(ats, token, response);
     if (ats === 'personio') {
@@ -1064,6 +1224,27 @@ export function mergeSameJobId(jobs) {
     }
   }
   return [...byId.values()];
+}
+
+/**
+ * The sites of one Oracle pod share requisitions (a brand site, a campus site and the main site can list the same one),
+ * under different site names, so dedupeKey() does not match them. [{ board, name, jobs }] of one pod -> the same list in
+ * site-number order, where each requisition stays on the first site that lists it and names the other copies' job_ids in
+ * duplicate_sources. The order does not depend on which site was read first, so a job keeps its job_id between nights.
+ */
+export function mergeOraclePod(sites) {
+  const nr = (b) => Number(oracleParts(b.token).site.match(/_(\d+)$/)?.[1] ?? 0);
+  const first = new Map(); // requisition id -> kept job
+  return [...sites].sort((a, b) => nr(a.board) - nr(b.board) || a.board.token.localeCompare(b.board.token)).map((s) => ({
+    ...s,
+    jobs: s.jobs.filter((job) => {
+      const id = job.job_id.slice(job.job_id.lastIndexOf(':') + 1);
+      const kept = first.get(id);
+      if (!kept) { first.set(id, job); return true; }
+      kept.duplicate_sources = [...new Set([...(kept.duplicate_sources || []), job.job_id])];
+      return false;
+    }),
+  }));
 }
 
 // ------------------------------------------------------------------ dedupe

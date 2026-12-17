@@ -46,6 +46,12 @@
 // employer-board queues. Its jobs go to a separate part of the index (manifest.agg.himalayas, IndexWriter.addAggregated):
 // jobs whose company + title an employer board already has are left out, and full descriptions are stored next to the
 // shards (no request to Himalayas at Actor run time). A read cut short (budget, rate limit) keeps the newest jobs read.
+// Oracle Recruiting Cloud (--oracle, owner APPROVE 2026-12-16; off by default): public career sites on customer pods
+// (<pod>.fa.<region>.oraclecloud.com), up to 200 jobs per list request, robots.txt per pod first, one request in flight per
+// pod, >= 250 ms between request starts over all pods, inside --oracle-budget-min, newest --oracle-max-jobs per site.
+// WITHOUT --oracle its boards are left out even when boards.json has them: the rows have a new `ats` value, and an Actor
+// built before that value existed crashes on it (2026-11-17..19). Rebuild every jobs Actor first, then add the flag.
+// The sites of one pod share requisitions: a pod's sites are added together once all were read (mergeOraclePod).
 // Zero-token, deterministic. Needs node >= 22; imports only node builtins and the Actor's src/.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { gzipSync, gunzipSync, createGzip, createGunzip } from 'node:zlib';
@@ -59,7 +65,7 @@ import { execFile } from 'node:child_process';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../actors/ats-jobs-feed/src');
 const { fetchBoard, compactDetail, readJobPages, WORKDAY } = await import(join(SRC, 'feed.js'));
-const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API } = await import(join(SRC, 'core/transform.js'));
+const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod } = await import(join(SRC, 'core/transform.js'));
 const { robotsVerdict } = await import(join(SRC, 'core/robots.js'));
 const { IndexWriter } = await import(join(SRC, 'index_writer.js'));
 const { fetchJson, FetchError } = await import(join(SRC, 'lib/http.js'));
@@ -83,10 +89,13 @@ const POLICY = {
   // answer slowly (~2.3 s each, smoke run 2026-11-16), so 3 boards are in flight to use its 2/s.
   jazzhr: { workers: 4, gapMs: 250 },
   pinpoint: { workers: 3, gapMs: 500 },
+  // Oracle pods answer a full list page in 1-13 s: 6 pods in flight, one request at a time each.
+  oracle: { workers: 6, gapMs: 250 },
 };
+const ONE_PER_HOST = new Set(['workday', 'oracle']); // several sites per host: one at a time
 const FEED_ATS = new Set(['personio', 'teamtailor']);
 const HOSTED_ATS = new Set(['jazzhr', 'pinpoint']);
-const ROBOTS_ATS = new Set(['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint']);
+const ROBOTS_ATS = new Set(['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle']);
 const HOSTED_STATE = join(HERE, 'state', 'hosted');
 // JazzHR's public job sitemaps (listed in every applytojob.com robots.txt): which jobs are live, per company.
 const JAZZ_SITEMAP = (n) => `http://app.jazz.co/feeds/google/xml/${n}`;
@@ -148,6 +157,10 @@ const { values: args } = parseArgs({
     'himalayas-budget-min': { type: 'string', default: '120' }, // stop paging after this long (a full read: ~6,100 requests)
     'himalayas-gap-ms': { type: 'string', default: '1000' }, // between request starts
     'himalayas-max-pages': { type: 'string', default: '0' }, // 0 = to the end of the list (samples: e.g. 50)
+    oracle: { type: 'boolean', default: false }, // also read the Oracle Recruiting Cloud boards (see the note at the top)
+    'oracle-max-jobs': { type: 'string', default: '2000' }, // newest N jobs per site (200 per request)
+    'oracle-site-budget-s': { type: 'string', default: '120' }, // stop paging one site after this long
+    'oracle-budget-min': { type: 'string', default: '60' }, // stop starting Oracle sites after this long
     'emit-boards': { type: 'string', default: '' },
     'boards-from': { type: 'string', default: '' },
     'boards-from-max-age-h': { type: 'string', default: '36' },
@@ -438,7 +451,7 @@ function pacer(gapMs) {
 // The queue stops for the night after `maxCooldowns` pauses in a row without one successful board, or at once when a host
 // asks for more than `stopRetryAfterMs` via Retry-After.
 const RATE_LIMIT = { firstCooldownMs: 30000, maxCooldownMs: 300000, maxCooldowns: 16, maxGapMs: 2000, retriesPerBoard: 2,
-  speedUpAfter: 50, stopRetryAfterMs: 600000 };
+  speedUpAfter: 50, stopRetryAfterMs: 600000, stopAfterRefusals: 20 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // ------------------------------------------------------------------ JazzHR / Pinpoint state between nights
@@ -592,6 +605,11 @@ async function main() {
     for (const [ats, until] of Object.entries(bans)) if (until * 1000 > Date.now()) { skip.add(ats); console.error(`${ats}: skipped, banned until ${new Date(until * 1000).toISOString()}`); }
   } catch { /* no bans */ }
   if (skip.size) boards = boards.filter((b) => !skip.has(b.ats));
+  if (!args.oracle) {
+    const n = boards.length;
+    boards = boards.filter((b) => b.ats !== 'oracle');
+    if (boards.length < n) console.error(`oracle: ${n - boards.length} boards left out (no --oracle)`);
+  }
   const limit = Number(args.limit) || 0;
   if (limit && boards.length > limit) {
     // Round-robin across ATSs so a subset build is representative.
@@ -653,7 +671,7 @@ async function main() {
   const failures = [];
   const queues = new Map();
   for (const b of boards) (queues.get(b.ats) || queues.set(b.ats, []).get(b.ats)).push(b);
-  for (const a of ['workday', ...FEED_ATS]) if (queues.has(a)) queues.set(a, rotateDaily(queues.get(a)));
+  for (const a of ['workday', 'oracle', ...FEED_ATS]) if (queues.has(a)) queues.set(a, rotateDaily(queues.get(a)));
   if (args['last-read'] && queues.has('workday')) {
     // last._tried: the last try of a site that gave nothing to store (refused, no open job), so that it waits its turn
     // like a site that was read, instead of being first again every day.
@@ -699,6 +717,7 @@ async function main() {
     pinpoint: t0 + (Number(args['pinpoint-budget-min']) || 30) * 60000,
     personio: t0 + (Number(args['personio-budget-min']) || 45) * 60000,
     teamtailor: t0 + (Number(args['teamtailor-budget-min']) || 45) * 60000,
+    ...(args.oracle ? { oracle: t0 + (Number(args['oracle-budget-min']) || 60) * 60000 } : {}),
   };
   const fetchBudgetMin = Number(args['fetch-budget-min']) || 0;
   if (fetchBudgetMin > 0) {
@@ -714,6 +733,28 @@ async function main() {
     quickRepeat: args['workday-quick-repeat'],
   };
   const wdDeadline = { hasTimeFor: () => Date.now() < wdCfg.endsAt };
+  const orCfg = { maxJobs: Number(args['oracle-max-jobs']) || 2000, siteBudgetMs: (Number(args['oracle-site-budget-s']) || 120) * 1000 };
+  const orDeadline = { hasTimeFor: () => Date.now() < queueEndsAt.oracle };
+  // Oracle pods with sites still to read: host -> { left: sites not read yet, sites: [{ board, name, jobs }] }.
+  const oraclePods = new Map();
+  for (const b of queues.get('oracle') || []) {
+    const h = boardHost(b);
+    (oraclePods.get(h) || oraclePods.set(h, { left: 0, sites: [] }).get(h)).left += 1;
+  }
+  /** Add a pod's sites to the index (each requisition once). Called when its last site was read, or at the end of the queue. */
+  const flushPod = async (host) => {
+    const pod = oraclePods.get(host);
+    if (!pod) return;
+    oraclePods.delete(host);
+    const s = stats.by_ats.oracle;
+    for (const m of mergeOraclePod(pod.sites)) {
+      s.shared_between_sites = (s.shared_between_sites || 0) + m.read - m.jobs.length;
+      if (!m.jobs.length) continue;
+      addLock = addLock.then(() => writer.addBoard(m.board, m.name, m.jobs));
+      await addLock;
+      s.jobs += m.jobs.length;
+    }
+  };
   const robotsCache = new Map();
   const busyHosts = new Set();
   const hostOf = (b) => String(b.token).split('/')[0].toLowerCase();
@@ -737,7 +778,8 @@ async function main() {
     const wait = pacer(pol.gapMs);
     let next = 0;
     const getJson = args.transport === 'curl' ? curlJson : fetchJson;
-    const politeFetchJson = async (url, opts) => { await wait(); return getJson(url, { ...opts, retries: 3, timeoutMs: 180000, minDelayMs: 2000 }); };
+    const limits = ats === 'oracle' ? { retries: 2, timeoutMs: 60000, minDelayMs: 2000 } : { retries: 3, timeoutMs: 180000, minDelayMs: 2000 };
+    const politeFetchJson = async (url, opts) => { await wait(); return getJson(url, { ...opts, ...limits }); };
     const politeFetchText = async (url) => { throw new Error(`name from boards.json, not ${url}`); };
     // robots.txt and feeds of the career-site platforms, paced with the platform's other requests.
     const politeGetText = async (url, opts) => { await wait(); return getText(url, opts); };
@@ -747,7 +789,9 @@ async function main() {
     let stopped = false; // circuit breaker tripped: no more boards of this ATS tonight
     const tries = new Map(); // board -> rate-limited attempts
     let okStreak = 0; // successful boards since the last 429 (or the last speed-up)
+    let refusedInRow = 0; // Oracle: sites that answered 403 (robots.txt or data) without a success in between
     const ok429 = () => {
+      refusedInRow = 0;
       cooldowns = 0;
       okStreak += 1;
       if (okStreak >= RATE_LIMIT.speedUpAfter && wait.gap() > pol.gapMs) { okStreak = 0; wait.fast(); }
@@ -827,14 +871,14 @@ async function main() {
           if (next < list.length) {
             stats.skipped_rate_limited = (stats.skipped_rate_limited || 0) + (list.length - next);
             (stats.skipped_rate_limited_by_ats ||= {})[ats] = (stats.skipped_rate_limited_by_ats[ats] || 0) + (list.length - next);
-            console.error(`  ${ats}: ${stats.by_ats[ats]?.stopped_by || `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`} - skipping its remaining ${list.length - next} boards this build`);
+            console.error(`  ${ats}: ${stats.by_ats[ats]?.stopped_by || (stopped ? 'stopped' : `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`)} - skipping its remaining ${list.length - next} boards this build`);
           }
           stopped = true;
           next = list.length;
           break;
         }
-        if (ats === 'workday') {
-          // One site at a time per Workday host (tenant): take the next site whose host is idle.
+        if (ONE_PER_HOST.has(ats)) {
+          // One site at a time per Workday host (tenant) / Oracle pod: take the next site whose host is idle.
           let i = next;
           while (i < list.length && busyHosts.has(hostOf(list[i]))) i += 1;
           if (i === list.length) { await new Promise((r) => setTimeout(r, 200)); continue; }
@@ -842,7 +886,7 @@ async function main() {
         }
         const b = list[next];
         next += 1;
-        const host = ats === 'workday' ? hostOf(b) : null;
+        const host = ONE_PER_HOST.has(ats) ? hostOf(b) : null;
         if (host) busyHosts.add(host);
         const board = { ats: b.ats, token: b.token, ...(b.region ? { region: b.region } : {}) };
         const s = stats.by_ats[ats] || (stats.by_ats[ats] = { boards: 0, jobs: 0, failed: 0 });
@@ -877,6 +921,9 @@ async function main() {
             ? { fetchJson: site ? keep(askPage, true) : askPage, fetchText: site ? keep(askRobots, false) : askRobots,
               skipName: true, maxJobs: wdCfg.maxJobs, budgetMs: site ? Infinity : wdCfg.siteBudgetMs,
               deadline: wdDeadline, robotsCache, robotsAgent: ROBOTS_AGENT }
+            : ats === 'oracle' // boards.json holds resolved site numbers + names (validate_boards.py): no page request here
+            ? { fetchJson: politeFetchJson, fetchText: politeGetText, skipName: true, maxJobs: orCfg.maxJobs, budgetMs: orCfg.siteBudgetMs,
+              deadline: orDeadline, robotsCache, robotsAgent: ROBOTS_AGENT }
             : FEED_ATS.has(ats)
               ? { fetchText: politeGetText, skipName: true, robotsCache, robotsAgent: ROBOTS_AGENT, feedTimeoutMs: 90000,
                 maxJobs: Number(args['teamtailor-max-jobs']) || 1000 }
@@ -885,7 +932,7 @@ async function main() {
             // Per-board cost: requests (feed / list pages + robots.txt fetches of new hosts) and wall time.
             s.requests = (s.requests || 0) + (r.pages ?? r.requests ?? 0) + (newHost ? 1 : 0);
             s.seconds = Math.round(((s.seconds || 0) + (Date.now() - bt0) / 1000) * 10) / 10;
-            if (ats === 'workday') s.listed_total = (s.listed_total || 0) + (r.total || 0);
+            if (ONE_PER_HOST.has(ats)) s.listed_total = (s.listed_total || 0) + (r.total || 0);
             if (r.truncated) s.truncated = (s.truncated || 0) + 1;
           }
           if (hs) {
@@ -905,6 +952,13 @@ async function main() {
           // Personio: a position's own <subcompany> stays; otherwise the directory name replaces the token.
           const own = (j) => ats === 'personio' && j.company_name && j.company_name !== String(b.token);
           const jobs = r.jobs.map((j) => ({ ...j, company_name: r.company_name || own(j) ? j.company_name : name }));
+          if (ats === 'oracle') {
+            // Counted as read now; its jobs are added (and counted) with the pod's other sites, see flushPod().
+            oraclePods.get(boardHost(board)).sites.push({ board, name, jobs, read: jobs.length });
+            if (jobs.length) { stats.ok += 1; s.boards += 1; } else { stats.empty += 1; }
+            ok429();
+            continue;
+          }
           // Workday: `full` = read to the site's end or to its job cap (not cut by time, the queue's end or refusals).
           const meta = ats === 'workday' ? { full: !site?.gaveUp && !(r.truncated && (r.pages || 0) * WORKDAY.pageSize < wdCfg.maxJobs) } : null;
           addLock = addLock.then(() => writer.addBoard(board, name, jobs, meta));
@@ -928,7 +982,18 @@ async function main() {
             if (!stopped && !counted && n <= RATE_LIMIT.retriesPerBoard) {
               list.push(b); // read it again after the pause
               s.requeued = (s.requeued || 0) + 1;
+              if (ats === 'oracle') oraclePods.get(boardHost(board)).left += 1;
               continue;
+            }
+          }
+          if (ats === 'oracle' && (e.status === 403 || (e.robots && /\bHTTP 403\b/.test(e.message)))) {
+            // One customer's pod may refuse us (that pod is skipped). Many different ones in a row = Oracle itself does: stop.
+            s.refused = (s.refused || 0) + 1;
+            refusedInRow += 1;
+            if (refusedInRow >= RATE_LIMIT.stopAfterRefusals && !stopped) {
+              stopped = true;
+              s.stopped_refused = true;
+              console.error(`  ${ats}: ${refusedInRow} sites in a row answered HTTP 403 - stopping this ATS for tonight`);
             }
           }
           if (hosted[ats]) {
@@ -957,11 +1022,17 @@ async function main() {
           failures.push({ ats, token: b.token, status: e.status ?? null, failure_class: e.failureClass || 'unknown' });
         } finally {
           if (host) busyHosts.delete(host);
+          if (ats === 'oracle') {
+            const pod = oraclePods.get(boardHost(board));
+            pod.left -= 1;
+            if (!pod.left) await flushPod(boardHost(board));
+          }
         }
         done += 1;
         if (done % 200 === 0) console.error(`  ${done}/${boards.length} boards, ${writer.rawJobs} jobs, ${((Date.now() - t0) / 1000).toFixed(0)}s`);
       }
     }));
+    if (ats === 'oracle') for (const h of [...oraclePods.keys()]) await flushPod(h); // pods the time budget cut short
     queueDone(ats);
     if (!HOSTED_ATS.has(ats)) return;
     // Pass 2 (JazzHR / Pinpoint): job pages of jobs not read on an earlier night, while the queue's budget lasts:
@@ -1042,6 +1113,7 @@ async function main() {
     boards_skipped_budget: stats.skipped_budget || 0,
     workday_limits: { max_jobs_per_site: wdCfg.maxJobs, site_budget_s: wdCfg.siteBudgetMs / 1000, queue_budget_min: (wdCfg.endsAt - t0) / 60000,
       keep_pages: wdCfg.keepPages, refusal_budget: wdCfg.refusalBudget, quick_repeat: wdCfg.quickRepeat },
+    oracle_limits: args.oracle ? { max_jobs_per_site: orCfg.maxJobs, site_budget_s: orCfg.siteBudgetMs / 1000 } : null,
     queue_budget_min: Object.fromEntries(Object.entries(queueEndsAt).map(([a, at]) => [a, (at - t0) / 60000])),
     boards_skipped_budget_by_ats: stats.skipped_budget_by_ats || {},
     fetch_budget_min: fetchBudgetMin || null,

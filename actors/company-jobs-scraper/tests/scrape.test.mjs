@@ -72,6 +72,16 @@ test('homepage -> careers link -> board on every platform; rows have the core sc
   assert.equal(web.calls.filter((c) => c === 'TEXT https://career.qliro.com/robots.txt').length, 1, 'one robots fetch per host (shared with the core)');
 });
 
+test('careers page linking to an Oracle Recruiting Cloud site -> its jobs with descriptions', async () => {
+  const web = fakeWeb({ pages: { 'https://www.infoblox.com/company/careers/': pg('oracle_infoblox_careers.html') }, robots: { 'efpv.fa.us6.oraclecloud.com': { status: 404 } } });
+  const { rows, charges } = await run(web, { companyUrls: ['https://www.infoblox.com/company/careers/'], maxJobsPerCompany: 2 });
+  assert.equal(charges, 2);
+  for (const r of rows) {
+    assert.deepEqual([r.found, r.ats, r.detected_platform, r.company_board, r.description_status], [true, 'oracle', 'oracle', 'efpv.fa.us6/CX_1', 'included']);
+    assert.match(r.job_url, /^https:\/\/efpv\.fa\.us6\.oraclecloud\.com\/hcmUI\/CandidateExperience\/en\/sites\/CX_1\/job\/\d+$/);
+  }
+});
+
 test('direct board URLs and redirects to a board skip page fetching', async () => {
   const web = fakeWeb({ pages: { 'https://www.action1.com/careers': REDIRECT('https://apply.workable.com/action1/') } });
   const { rows } = await run(web, { companyUrls: ['https://boards.greenhouse.io/gitlab', 'https://www.action1.com/careers', 'teamtailor:career.qliro.com'], maxJobsPerCompany: 1 });

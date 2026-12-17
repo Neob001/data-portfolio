@@ -13,7 +13,7 @@ export const STATUS_REASONS = [
   'in_index', // the job is listed in today's index
   'duplicate_in_index', // the same opening is listed under another job_id (collapsed duplicate)
   'not_in_index', // its board was read by today's build and the job is not there
-  'board_partially_indexed', // the board has more jobs than the build keeps per site (Workday 500, Teamtailor 1,000)
+  'board_partially_indexed', // the board has more jobs than the build keeps per site (Workday 500, Teamtailor 1,000, Oracle 2,000)
   'board_not_in_index', // the board is not in today's index (not in our directory, failed, or no open jobs)
   'unrecognized_input', // neither a factpipe job_id nor a job URL of a supported platform
   'not_checked', // the run stopped (time limit) before this input could be decided
@@ -24,9 +24,9 @@ export const OUTPUT_FIELDS = [
 ];
 export const MAX_INPUTS = 200000;
 export const BATCH_SIZE = 1000;
-// Jobs kept per board by the nightly build (.github/workflows/jobs-index.yml: --workday-max-jobs, --teamtailor-max-jobs).
+// Jobs kept per board by the nightly build (.github/workflows/jobs-index.yml: --workday-max-jobs, --teamtailor-max-jobs, --oracle-max-jobs).
 // A board that listed this many jobs may have older jobs that are open but not in the index.
-export const BUILD_CAPS = { workday: 500, teamtailor: 1000 };
+export const BUILD_CAPS = { workday: 500, teamtailor: 1000, oracle: 2000 };
 const RESERVE_MS = 30000;
 
 const strList = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v.trim() ? v.split(/[\n,]/) : [])
@@ -77,6 +77,7 @@ export function postingIdFromUrl(ats, url) {
   if (ats === 'teamtailor') return path.match(/\/jobs\/(\d+)/)?.[1] || null;
   if (ats === 'jazzhr') return path.match(/^\/apply\/([A-Za-z0-9]{6,80})(?:\/|$)/)?.[1] || null;
   if (ats === 'pinpoint') return path.match(/\/postings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)?.[1]?.toLowerCase() || null;
+  if (ats === 'oracle') return path.match(/\/job\/([A-Za-z0-9_-]{1,60})(?:\/|$)/)?.[1] || null;
   if (ats === 'workday') {
     const i = path.indexOf('/job/');
     return i < 0 ? null : workdayJobId(path.slice(i)) || null;
@@ -95,6 +96,8 @@ export function urlKey(url) {
   try { path = decodeURIComponent(path); } catch { /* keep encoded */ }
   // Workday serves the same job with and without a locale prefix (/en-US/<site>/job/...).
   if (/\.myworkday(?:jobs|site)\.com$/.test(host)) path = path.replace(/^\/[a-z]{2}(?:-[a-z]{2,4})?(?=\/)/i, '').toLowerCase();
+  // Oracle does the same with a language segment (/hcmUI/CandidateExperience/<lang>/sites/<site>/job/<id>); a job page may end in /preview etc.
+  if (/\.oraclecloud\.com$/.test(host)) path = path.replace(/^(\/hcmUI\/CandidateExperience)\/[a-z-]{2,10}(?=\/sites\/)/i, '$1').replace(/(\/job\/[^/]+)\/.*$/i, '$1').toLowerCase();
   return `${host}${path}${gh ? `?gh_jid=${gh}` : ''}`;
 }
 

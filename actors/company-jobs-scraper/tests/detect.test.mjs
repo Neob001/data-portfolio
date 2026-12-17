@@ -34,6 +34,7 @@ test('every platform of the core is detected on a real careers page', () => {
     'teamtailor_home.html': ['teamtailor:career'],
     'teamtailor_qliro_careersite.html': ['teamtailor:career.qliro.com'], // Teamtailor career site on a custom domain
     'jazzhr_brennancenter_careers.html': ['jazzhr:brennancenter'], // job links <co>.applytojob.com/apply/<id>/<slug>
+    'oracle_infoblox_careers.html': ['oracle:efpv.fa.us6/CX_1'],
     'pinpoint_nypl_careers.html': ['pinpoint:nypl'], // the Pinpoint career site itself; www.pinpointhq.com is not a board
   };
   const seen = new Set();
@@ -51,7 +52,7 @@ test('unsupported platform and in-house careers pages: no board', () => {
   assert.deepEqual(detectPlatforms(cf.html, cf.url), { boards: [], unsupported: null });
   assert.equal(unsupportedPlatformOf('https://jobs.smartrecruiters.com/RentokilInitial1/espana'), 'smartrecruiters');
   assert.equal(unsupportedPlatformOf('https://acme.wd1.myworkdayjobs.com/x'), null);
-  assert.equal(unsupportedPlatformOf('https://fa-abcd-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX'), 'oracle_recruiting_cloud');
+  assert.equal(unsupportedPlatformOf('https://acme.taleo.net/careersection/2/jobsearch.ftl'), 'taleo'); // Oracle's older product is still not read
   assert.equal(unsupportedPlatformOf('https://www.oraclecloud.com/pricing'), null);
   for (const u of ['https://careers.adobe.com', 'https://www.example.com/careers']) assert.equal(unsupportedPlatformOf(u), null, u);
 });
@@ -72,6 +73,8 @@ test('boardFromUrl: board hosts only, embeds, placeholders and service hosts rej
     'https://acme.jobs.personio.com/': 'personio:acme',
     'https://career.teamtailor.com/jobs': 'teamtailor:career',
     'https://acme.na.teamtailor.com/': 'teamtailor:acme.na',
+    'https://fa-abcd-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/requisitions?keyword=x': 'oracle:fa-abcd-saasfaprod1.fa.ocs/CX',
+    'https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/job/2100': 'oracle:jpmc.fa/CX_1001',
   };
   for (const [u, want] of Object.entries(ok)) {
     const b = boardFromUrl(u);
@@ -83,6 +86,7 @@ test('boardFromUrl: board hosts only, embeds, placeholders and service hosts rej
     'https://apply.workable.com/j/2DA03D2059', 'https://www.teamtailor.com/en/', 'https://trust.teamtailor.com/', 'https://app.teamtailor.com/x',
     'https://media.cdn.teamtailor.com/x.png', 'https://jobs.personio.de/', 'https://www.personio.de/', 'https://example.com/greenhouse:acme',
     'greenhouse:acme', 'https://www.myworkday.com/acme/d/home.htmld',
+    'https://www.oraclecloud.com/pricing', 'https://objectstorage.us-ashburn-1.oraclecloud.com/n/x/b/y/o/z.pdf', 'https://acme.fa.us2.oraclecloud.com/hcmUI/faces/FuseWelcome',
   ]) assert.equal(boardFromUrl(u), null, u);
 });
 

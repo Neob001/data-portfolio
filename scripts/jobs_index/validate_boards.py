@@ -38,7 +38,7 @@ CANDIDATES = os.path.join(HERE, 'candidates.json')
 WORKDAY_CANDIDATES = os.path.join(HERE, 'workday_candidates.json')
 COMMITTED_CANDIDATES = [WORKDAY_CANDIDATES, os.path.join(HERE, 'personio_candidates.json'),
                         os.path.join(HERE, 'teamtailor_candidates.json'), os.path.join(HERE, 'jazzhr_candidates.json'),
-                        os.path.join(HERE, 'pinpoint_candidates.json')]
+                        os.path.join(HERE, 'pinpoint_candidates.json'), os.path.join(HERE, 'oracle_candidates.json')]
 BOARDS = os.path.join(HERE, 'boards.json')
 CHECKPOINT = os.path.join(HERE, 'state', 'validate.jsonl')
 BANS = os.path.join(HERE, 'state', 'bans.json')  # {ats: unix time until which we must not call it}
@@ -78,8 +78,11 @@ POLICY = {
     # postings.json): one host per company, robots.txt of that host first; <= 4 resp. 2 request starts/s.
     'jazzhr': (4, 0.25),
     'pinpoint': (2, 0.5),
+    # Oracle Recruiting Cloud career sites: 6 customer pods in parallel, one site at a time per pod, one request start per
+    # 250 ms over all pods, robots.txt of the pod first.
+    'oracle': (6, 0.25),
 }
-ROBOTS_CHECKED = ('workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint')
+ROBOTS_CHECKED = ('workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle')
 ROBOTS_AGENT = 'factpipe-jobs-index'
 
 
@@ -161,6 +164,8 @@ def board_host(ats, token):
         return f'{t}.applytojob.com'
     if ats == 'pinpoint':
         return f'{t}.pinpointhq.com'
+    if ats == 'oracle':
+        return f'{t.split("/")[0]}.oraclecloud.com'
     return None
 
 
@@ -177,6 +182,9 @@ def robots_paths(ats, token):
         return ['/apply', '/apply/']
     if ats == 'pinpoint':
         return ['/postings.json', '/en/postings/', '/postings/']
+    if ats == 'oracle':
+        rest = '/hcmRestApi/resources/latest/recruitingCEJobRequisition'
+        return [f'{rest}s', f'{rest}Details', '/hcmUI/CandidateExperience/']
     return []
 
 
@@ -416,6 +424,101 @@ def pinpoint_name(page):
     return None
 
 
+# Oracle Recruiting Cloud: oracleCompanyName() / oracleSiteFromPage() in core/feed.js, same rules.
+_OR_WORDS = (r'(?:external |internal |global |official |corporate )?(?:(?:careers?|jobs?|(?:e-)?recruit(?:ing|ment)|talent acquisition|candidate|employment)'
+             r'(?: (?:site|page|portal|website|web site|center|centre|section|search|listings?|openings|opportunities|experience|external|system|team|careers?|jobs?))*'
+             r'|(?:external|volunteer) site|external)')
+_OR_RULES = [
+    (re.compile(r'^(?:welcome to|(?:careers?|jobs?) (?:at|with|@)|work(?:ing)? (?:at|for|with)|join)\s+', re.I), ''),
+    (re.compile(rf'^(?:{_OR_WORDS})\s*[|:@\-–—]\s*(?=\S)', re.I), ''),
+    (re.compile(r'^candidate experience site\s+', re.I), ''),
+    (re.compile(r'(\S)[\s\-–—:|_]+(?:official |external )?(?:careers?|candidate experience|recruitment)(?: external)? sites?\b.*$', re.I), r'\1'),
+    (re.compile(rf'(\S)[\s\-–—:|,]+{_OR_WORDS}$', re.I), r'\1'),
+    (re.compile(r'(\S)[\s\-–—:|]+(?:NEW|ORC|human resources(?: team)?|minimal(?: template)?)$'), r'\1'),
+]
+_OR_NONE = re.compile(
+    rf'^(?:(?:the |our |my )?{_OR_WORDS}|oracle recruiting(?: cloud)?|default|site|home(?: page)?|cx(?:_\d+)?|(?:current|our) (?:opportunities|vacancies)|search jobs|find jobs'
+    r'|new applicants|all(?: community)?|global|generic|join|early|americas|asia|apac/emea|mexico|campus|lateral|corporate|enterprise wide|human resources(?: team)?|my ?hr|partners?|providers|service center|schools?'
+    r'|(?:student|intern|volunteer|graduate|professional|experienced professional)s?|internships?|student casual|staff and faculty|(?:substitute|classroom|special education)? ?teaching(?: and support)?|school support|skilled craft|office administration'
+    r'|social worker|psychologist|paraprofessional|occupational therapist|speech language pathologist)$', re.I)
+
+
+def oracle_company_name(site_name):
+    t = re.sub(r'\s+', ' ', html.unescape(site_name or '')).strip()
+    for _ in range(3):
+        if not t or _OR_NONE.match(t):
+            break
+        before = t
+        for rx, to in _OR_RULES:
+            if not _OR_NONE.match(t):
+                t = rx.sub(to, t, count=1)
+        t = re.sub(r'[!.\s|:,\-–—]+$', '', t).strip()
+        if t == before:
+            break
+    return None if len(t) < 2 or _OR_NONE.match(t) else t
+
+
+def oracle_site(page):
+    """Career-site page -> (site number, company name or None, internal?) ; (None, None, False) when the pod has no such site."""
+    m = re.search(r'\bdata-sitenumber="(CX(?:_\d+)?)"', page or '', re.I)
+    if not m:
+        return None, None, False
+    raw = re.search(r'<meta[^>]*property="og:site_name"[^>]*content="([^"]{1,200})"', page, re.I) or re.search(r'<title[^>]*>([^<]{1,200})</title>', page, re.I)
+    raw = raw.group(1) if raw else ''
+    return m.group(1), oracle_company_name(raw), bool(re.search(r'\binternal\b', raw, re.I))
+
+
+def oracle_sibling_names(recs):
+    """A site whose title names no company ("Students", "Career Site - Mexico") takes the name of the customer's first site that
+    does (a pod is one customer), instead of the pod's code. Changes the records in place."""
+    pods = {}
+    for r in recs:
+        if r['ats'] == 'oracle' and r.get('status') == 200:
+            pods.setdefault(r['token'].split('/')[0], []).append(r)
+    for sites in pods.values():
+        named = [r for r in sites if r.get('name_src') == 'page']
+        if named:
+            first = min(named, key=lambda r: int((re.search(r'_(\d+)$', r['token']) or [0, 0])[1]))
+            for r in sites:
+                if r.get('name_src') == 'token':
+                    r['name'] = first['name']
+
+
+def check_oracle(rec, pacer):
+    """robots.txt already allowed the pod. The site's page gives its real number (a URL name or a site that no longer exists
+    answers with the pod's default site, and so would the job list: never ask for a number the page did not confirm)."""
+    pod, _, site = rec['token'].partition('/')
+    status, page = get(f'https://{pod}.oraclecloud.com/hcmUI/CandidateExperience/en/sites/{urllib.parse.quote(site, safe="")}', pacer,
+                       retries=2, timeout=60, want_json=False)
+    rec['status'] = status
+    if status != 200:
+        return rec
+    number, name, internal = oracle_site(page)
+    if number is None or internal:
+        rec['status'] = 'internal' if internal else 'no_site'
+        return rec
+    if number.lower() == site.lower():
+        rec['token'] = f'{pod}/{number}'
+    else:
+        rec.update({'status': 'alias', 'alias_of': f'{pod}/{number}'})
+        return rec
+    # One job is enough for the total. Only the counters and job ids are asked for.
+    status, body = get(f'https://{pod}.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true'
+                       '&expand=requisitionList.secondaryLocations&fields=TotalJobsCount;requisitionList:Id'
+                       f'&finder=findReqs;siteNumber={number},limit=1,offset=0,sortBy=POSTING_DATES_DESC', pacer, retries=2, timeout=60)
+    rec['status'] = status
+    if status != 200:
+        return rec
+    item = ((body.get('items') if isinstance(body, dict) else None) or [None])[0]
+    if not isinstance(item, dict) or not isinstance(item.get('requisitionList'), list):
+        rec['status'] = 'not_feed'
+        return rec
+    rec['jobs'] = int(item.get('TotalJobsCount') or 0)
+    rec['name'] = name or pod.split('.')[0]
+    rec['name_src'] = 'page' if name else 'token'
+    return rec
+
+
 def title_name(ats, page):
     m = re.search(r'<title[^>]*>([^<]{1,200})</title>', page or '', re.I)
     if not m:
@@ -461,6 +564,8 @@ def check(ats, token, region, pacers, prev=None):
                 return rec
             rec.update({'status': 'robots', 'reason': reason})
             return rec
+    if ats == 'oracle':
+        return check_oracle(rec, pacers[ats])
     if ats in ('jazzhr', 'pinpoint'):
         if ats == 'jazzhr':
             status, body = get(api_url(ats, token), pacers[ats], retries=2, timeout=90, want_json=False, accept='text/html')
@@ -606,6 +711,10 @@ def main():
         prev = done.get((ats, low, region))
         # Definitive answers (200 / 404 / 410 / robots-disallowed; Workday also 403 "permission denied" = site not
         # public, 422 = wrong data center) are reused while fresh; transient failures are retried.
+        # Oracle: 'alias' (a URL name of another site, which is checked under its number), 'no_site', 'internal' hardly ever
+        # change: looked at again after 30 days.
+        if prev and prev.get('status') in ('alias', 'no_site', 'internal') and prev.get('ts', 0) >= time.time() - 30 * 86400:
+            continue
         final = (200, 404, 410, 'robots', 'not_feed') + ((403, 422) if ats == 'workday' else ())
         # Refusals only because robots.txt was missing (HTTP 404/410) predate R1 (2026-10-23: a missing file = no
         # restrictions): re-check them now instead of waiting for them to age out.
@@ -639,6 +748,8 @@ def main():
             if pacers[ats].blocked:
                 return  # host asked us to back off for a long time; leave the rest for the next run
             prev = done.get((ats, tok.lower(), region))
+            if ats == 'oracle' and prev and prev.get('ts', 0) >= t0:
+                return  # already checked in this run, as the site behind another candidate's URL name
             try:
                 rec = check(ats, tok, region, pacers, prev)
             except Exception as e:  # noqa: BLE001 - one bad board never stops the sweep
@@ -654,22 +765,26 @@ def main():
                 ck.write(json.dumps(rec) + '\n')
                 ck.flush()
                 done[(ats, tok.lower(), region)] = rec
+                resolved = rec.get('alias_of')
+                resolved = resolved if resolved and (ats, resolved.lower(), region) not in done else None
                 counter['n'] += 1
                 counter['ok'] += 1 if rec.get('jobs') else 0
                 if counter['n'] % 250 == 0:
                     log(f"  {counter['n']} checked, {counter['ok']} with jobs, {time.time() - t0:.0f}s")
+            if resolved:
+                run(ats, resolved, region)  # same pod, same worker: still one request at a time per host
 
         def run_host(ats, items):
-            for tok, region in items:  # one site at a time per Workday host
+            for tok, region in items:  # one site at a time per Workday host / Oracle pod
                 run(ats, tok, region)
 
         pools = []
         for ats, items in per_ats.items():
             pool = ThreadPoolExecutor(max_workers=POLICY[ats][0])
-            if ats == 'workday':
+            if ats in ('workday', 'oracle'):
                 by_host = {}
                 for tok, region in items:
-                    by_host.setdefault(workday_parts(tok)[3], []).append((tok, region))
+                    by_host.setdefault(board_host(ats, tok), []).append((tok, region))
                 for host_items in by_host.values():
                     pool.submit(run_host, ats, host_items)
             else:
@@ -683,6 +798,7 @@ def main():
             save_ban(ats, pacers[ats].blocked)
             log(f'{ats}: rate-limited (Retry-After {pacers[ats].blocked}s); ban recorded in state/bans.json, rest left for later')
 
+    oracle_sibling_names(done.values())
     boards = []
     for (ats, low, region), r in done.items():
         if r.get('status') == 200 and r.get('jobs'):

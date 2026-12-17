@@ -141,10 +141,11 @@ export class IndexWriter {
       if (ck) this.companies.add(ck);
       const cur = this.best.get(key);
       if (!cur) {
-        this.best.set(key, { lite, dups: [] });
+        // duplicate_sources set by the caller (the same Oracle requisition on two sites of one pod) are kept.
+        this.best.set(key, { lite, dups: [...(job.duplicate_sources || [])] });
       } else {
         const win = preferLite(cur.lite, lite);
-        cur.dups.push(win === lite ? cur.lite.job_id : lite.job_id);
+        cur.dups.push(win === lite ? cur.lite.job_id : lite.job_id, ...(job.duplicate_sources || []));
         cur.lite = win;
       }
       let x;

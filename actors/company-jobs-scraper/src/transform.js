@@ -68,7 +68,7 @@ export function jobRow(coreRow, { query, careersPageUrl }) {
 export function parseCompanyInput(raw) {
   const s = String(raw ?? '').trim();
   if (!s) return { error: 'empty' };
-  const explicit = /^(?:greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint|workday):/i.test(s) ? parseBoardRef(s) : null;
+  const explicit = /^(?:greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint|workday|oracle):/i.test(s) ? parseBoardRef(s) : null;
   if (explicit) return { board: explicit };
   if (/\s/.test(s)) return { error: 'contains spaces' };
   let u;
@@ -108,7 +108,6 @@ export const UNSUPPORTED_PLATFORMS = [
   ['icims', /(^|\.)icims\.com$/],
   ['successfactors', /(^|\.)(successfactors\.(com|eu)|sapsf\.(com|eu|cn))$/],
   ['taleo', /(^|\.)taleo\.net$/],
-  ['oracle_recruiting_cloud', /\.oraclecloud\.com$/, /\/hcmUI\/CandidateExperience/i],
   ['bamboohr', /(^|\.)bamboohr\.com$/],
   ['jobvite', /(^|\.)jobvite\.com$/],
   ['eightfold', /(^|\.)eightfold\.ai$/],
@@ -160,7 +159,7 @@ export function boardFromUrl(url) {
   let host;
   try { host = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`).hostname.toLowerCase(); } catch { return null; }
   // Only the platforms' own board hosts (parseBoardRef also accepts "ats:token" strings, never wanted here).
-  if (!/(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|myworkdayjobs\.com|myworkdaysite\.com|jobs\.personio\.(de|com)|teamtailor\.com|applytojob\.com|pinpointhq\.com)$/.test(host)) return null;
+  if (!/(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|recruitee\.com|myworkdayjobs\.com|myworkdaysite\.com|jobs\.personio\.(de|com)|teamtailor\.com|applytojob\.com|pinpointhq\.com|oraclecloud\.com)$/.test(host)) return null;
   if (/(^|\.)greenhouse\.io$/.test(host) && !/^(boards|job-boards|boards-api)\./.test(host)) return null; // www/app/api docs
   const b = parseBoardRef(s.replace(/^\/\//, 'https://'));
   if (!b || BAD_TOKEN.test(b.token)) return null;
