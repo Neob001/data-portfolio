@@ -272,6 +272,25 @@ result line shows it as `workday:N-read-today/M-carried/oldest-Hh`. Before this,
 whole and each day's fresh sites replaced the day before (index fell to 488,352 jobs on 12-08). A slower pace was tested
 and is worse (5 sites in 30 min: every refusal pauses the queue). The refusals are not worked around.
 
+**Refusals: keep pages, back of the line, budget (owner decision 2026-12-16).** Figures and reasons:
+`state/workday_refusals_2026-12-16.md`. `workday_local.sh` passes:
+- `--workday-keep-pages`: a refused request no longer throws the site's pages away. The site waits for the queue's pause
+  and asks again, at most twice in a row (`keepPages`); still refused, it is stored with the pages it has. A site goes on
+  after 90 s in a new stretch, which starts only when no pause is running, up to the 500-job cap.
+- `--workday-refusal-budget 500` (`WORKDAY_REFUSAL_BUDGET`): the Workday part ends when Workday has refused 500 requests.
+  Every refused answer counts (HTTP 429 or 403, quick repeats included). After that nothing more is sent.
+- `--workday-quick-repeat on|off|ab` (`WORKDAY_QUICK_REPEAT`): ask again 2 s after a refused answer (as `lib/http.js`
+  does elsewhere), or not. `ab` gives half of the hosts each way in one run (`abArm`), for a comparison.
+- Order: oldest first, and a site that was tried without result waits its turn by the time of that try (`_tried` in
+  `last_read.json`). Before, refused sites were first in line again every day and filled most of each run.
+- Every Workday line carries `"full": true|false`; `merge_boards_file.py` does not let a cut-short read replace a stored
+  copy that has more jobs and is <= 168 h old.
+- Unchanged, on purpose: 10 sites in flight, the gap between requests, the pauses and the back-off after a refusal, the
+  HTTP client and headers, robots.txt rule R1. Nothing here gets around Workday's bot protection.
+- `build_report.json` -> `by_ats.workday`: `refused_answers`, `stopped_by`, `sites` (what became of the sites) and
+  `answers` (first asks, quick repeats and their results), per comparison group and data centre. `rate_limited` counts a
+  request once after its quick repeats, as before.
+
 **Scheduler (since 2026-11-30, owner OK): macOS launchd, not a Claude scheduled task.** The Claude task only ran with the
 Mac awake and the app open at 17:00 JST, and its session ended right after starting the script, so missed runs went
 unnoticed (no push 11-21..25 and 11-27..29; builds 11-28/29 timed out). `scripts/jobs_index/install_launchd.sh` installs

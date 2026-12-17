@@ -143,5 +143,104 @@ class PerBoardTest(unittest.TestCase):
         self.assertNotIn('workable:w0', lr)
 
 
+class DepthTest(unittest.TestCase):
+    """No shallower overwrite (2026-12-14): a cut-short read does not replace a deeper stored copy."""
+
+    @staticmethod
+    def line(tok, n, read_at, full=None, tag='j'):
+        o = {'read_at': read_at}
+        if full is not None:
+            o['full'] = full
+        o.update({'board': {'ats': 'workday', 'token': tok}, 'name': tok, 'jobs': [{'job_id': f'{tag}{i}'} for i in range(n)]})
+        return json.dumps(o)
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.old = os.path.join(self.d, 'old.gz')
+        self.new = os.path.join(self.d, 'new.gz')
+        L = self.line
+        with gzip.open(self.old, 'wt') as f:
+            f.write(L('deep', 5, '2026-12-01T05:00:00Z', True, 'old') + '\n')      # stored full read, 31 h old
+            f.write(L('shallow', 2, '2026-12-01T05:00:00Z', False, 'old') + '\n')  # stored cut short
+            f.write(L('shrunk', 5, '2026-12-01T05:00:00Z', True, 'old') + '\n')    # the site really got smaller
+            f.write(L('unmarked', 5, '2026-12-01T05:00:00Z', None, 'old') + '\n')  # fresh line from older code
+            f.write(L('expired', 5, '2026-11-20T05:00:00Z', True, 'old') + '\n')   # deeper, but too old to keep
+            f.write(L('other', 1, '2026-12-01T05:00:00Z', True, 'old') + '\n')     # not read today
+            f.write(json.dumps({'_end': True, 'built_at': '2026-12-01T05:00:00Z', 'by_ats': {}}) + '\n')
+        with gzip.open(self.new, 'wt') as f:
+            f.write(L('deep', 3, '2026-12-02T09:00:00Z', False, 'new') + '\n')     # cut short and shallower -> old copy stays
+            f.write(L('shallow', 4, '2026-12-02T09:00:00Z', False, 'new') + '\n')  # cut short but deeper -> replaces
+            f.write(L('shrunk', 3, '2026-12-02T09:00:00Z', True, 'new') + '\n')    # full read, fewer jobs -> replaces
+            f.write(L('unmarked', 3, '2026-12-02T09:00:00Z', None, 'new') + '\n')  # no mark -> replaces, as before
+            f.write(L('expired', 3, '2026-12-02T09:00:00Z', False, 'new') + '\n')  # stored copy too old -> replaces
+            f.write(L('first', 2, '2026-12-02T09:00:00Z', False, 'new') + '\n')    # no stored copy -> taken
+            f.write(json.dumps({'_end': True, 'built_at': '2026-12-02T10:00:00Z', 'by_ats': {}}) + '\n')
+
+    def test_full_mark(self):
+        self.assertIs(m.full_mark(self.line('a', 1, '2026-12-02T09:00:00Z', True)), True)
+        self.assertIs(m.full_mark(self.line('a', 1, '2026-12-02T09:00:00Z', False)), False)
+        self.assertIsNone(m.full_mark(self.line('a', 1, '2026-12-02T09:00:00Z')))
+        self.assertIsNone(m.full_mark('{"board":{"ats":"workday","token":"a"},"name":"\\"full\\": false","jobs":[]}'))
+        # the same key order as build_index.mjs writes (JSON.stringify, no spaces)
+        self.assertIs(m.full_mark('{"read_at":"2026-12-02T09:00:00.000Z","full":false,"board":{"ats":"workday","token":"a"},"name":"a","jobs":[]}'), False)
+
+    def test_a_cut_short_read_does_not_replace_a_deeper_stored_copy(self):
+        parts, fresh, _, _ = m.merge(m.read(self.new), m.read(self.old), min_boards=3, now=NOW, per_board=('workday',), max_board_age_h=168)
+        lines, _, info = parts['workday']
+        got = {}
+        for raw in lines:
+            o = json.loads(raw)
+            got[o['board']['token']] = (o['read_at'], len(o['jobs']), o['jobs'][0]['job_id'][:3])
+        self.assertEqual(got['deep'], ('2026-12-01T05:00:00Z', 5, 'old'))     # the deeper copy, with its own read time
+        self.assertEqual(got['shallow'], ('2026-12-02T09:00:00Z', 4, 'new'))
+        self.assertEqual(got['shrunk'], ('2026-12-02T09:00:00Z', 3, 'new'))
+        self.assertEqual(got['unmarked'], ('2026-12-02T09:00:00Z', 3, 'new'))
+        self.assertEqual(got['expired'], ('2026-12-02T09:00:00Z', 3, 'new'))
+        self.assertEqual(got['first'], ('2026-12-02T09:00:00Z', 2, 'new'))
+        self.assertEqual(got['other'], ('2026-12-01T05:00:00Z', 1, 'old'))
+        self.assertEqual(len(lines), 7)                                         # no site twice
+        self.assertEqual((info['fresh'], info['kept_deeper'], info['carried']), (5, 1, 1))
+        self.assertEqual(info['attempts'], {'deep': '2026-12-02T09:00:00Z'})
+        self.assertEqual(fresh, ['workday'])
+
+    def run_main(self, last_in, tried):
+        import contextlib, io
+        with gzip.open(self.new, 'rt') as f:
+            rows = f.read().splitlines()
+        end = {'_end': True, 'built_at': '2026-12-02T10:00:00Z', 'by_ats': {'workday': {'refused_answers': 7}}, 'tried': tried}
+        with gzip.open(self.new, 'wt') as f:
+            f.write('\n'.join(rows[:-1] + [json.dumps(end)]) + '\n')
+        out, last = os.path.join(self.d, 'out.gz'), os.path.join(self.d, 'last.json')
+        if last_in is not None:
+            with open(last, 'w') as f:
+                json.dump(last_in, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = m.main(['--new', self.new, '--old', self.old, '--out', out, '--min-boards', '3', '--per-board', 'workday',
+                         '--max-board-age-h', '100000', '--last-read-in', last, '--last-read-out', last])
+        self.assertEqual(rc, 0)
+        with open(last) as f:
+            return json.loads(buf.getvalue()), json.load(f), m.read(out)[0]
+
+    def test_last_read_out_names_todays_attempt_and_keeps_the_deeper_copy(self):
+        summary, lr, by = self.run_main(None, {})
+        self.assertEqual(summary['per_board']['workday']['kept_deeper'], 2)   # deep + expired (no age limit in this call)
+        self.assertEqual(summary['new_refused_answers'], 7)
+        self.assertNotIn('attempts', summary['per_board']['workday'])
+        self.assertEqual(lr['workday:deep'], '2026-12-02T09:00:00Z')            # today's attempt: not first in line again
+        deep = [json.loads(r) for r in by['workday'] if '"deep"' in r][0]       # the kept line is written unchanged
+        self.assertEqual((deep['full'], len(deep['jobs']), deep['read_at']), (True, 5, '2026-12-01T05:00:00Z'))
+
+    def test_tried_sites_are_carried_until_they_are_stored(self):
+        before = {'workday:other': '2026-12-01T05:00:00Z', '_tried': {
+            'workday:blocked': '2026-12-01T09:00:00Z', 'workday:first': '2026-12-01T09:00:00Z', 'workday:again': '2026-12-01T09:00:00Z'}}
+        _, lr, _ = self.run_main(before, {'workday:again': '2026-12-02T09:30:00.000Z', 'workday:other': '2026-12-02T09:31:00.000Z'})
+        self.assertEqual(lr['_tried'], {
+            'workday:blocked': '2026-12-01T09:00:00Z',      # refused yesterday, not reached today
+            'workday:again': '2026-12-02T09:30:00.000Z',    # refused again today
+            'workday:other': '2026-12-02T09:31:00.000Z'})   # stored copy kept, but refused today: to the back of the line
+        self.assertEqual(lr['workday:other'], '2026-12-01T05:00:00Z')  # 'first' was stored today and left the list
+
+
 if __name__ == '__main__':
     unittest.main()
