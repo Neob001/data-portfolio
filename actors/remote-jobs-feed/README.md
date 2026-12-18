@@ -126,7 +126,7 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 
 ## Coverage
 
-Search-index build of 2026-09-25: **85,567 remote jobs** from **6,047 companies**, of 730,000+ open jobs on 15,000+ company job boards. 8,666 of those remote jobs were posted in the 7 days before the build.
+The search index holds 450,000+ open jobs from 16,000+ company job boards. Remote share, measured on the build of 2026-09-25, when the index was larger: **85,567 remote jobs** from **6,047 companies**. 8,666 of those remote jobs were posted in the 7 days before the build.
 
 | ATS | Remote jobs in index |
 |---|---|
@@ -164,7 +164,7 @@ Only official, public, unauthenticated job-board APIs and feeds that the ATS ven
 
 ## factpipe Jobs & Hiring Data
 
-These Actors search the same daily index of 730,000+ open jobs from 15,000+ company job boards:
+These Actors search the same daily index of 450,000+ open jobs from 16,000+ company job boards:
 
 - [Jobs Feed API](https://apify.com/factpipe/ats-jobs-feed): every job, every filter, ranked by relevance.
 - [Remote Jobs API](https://apify.com/factpipe/remote-jobs-feed) (this Actor): remote and work-from-home jobs only, filtered by region or time zone.

@@ -16,7 +16,7 @@
 
 <!-- factpipe:hero:end -->
 
-A **bulk job postings feed** for job boards, HR-tech products and labour-market research: every open job from **16,000+ company career sites** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable and Recruitee, delivered as flat JSON rows. Run it once for the whole index (about **800,000 unique jobs**), then schedule it daily: with `sinceLastRun` (on by default) each run returns **only the jobs it has not delivered before**, so you get every new job once and never pay twice for the same posting.
+A **bulk job postings feed** for job boards, HR-tech products and labour-market research: every open job from **16,000+ company career sites** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable and Recruitee, delivered as flat JSON rows. Run it once for the whole index (**450,000+ unique jobs**), then schedule it daily: with `sinceLastRun` (on by default) each run returns **only the jobs it has not delivered before**, so you get every new job once and never pay twice for the same posting.
 
 No keyword search, no ranking, no scraping during your run: the Actor streams a prebuilt index that is rebuilt every night from the employers' own applicant tracking systems, so even a full delivery of 450,000+ jobs is fast and cheap.
 

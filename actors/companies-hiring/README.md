@@ -16,7 +16,7 @@
 
 <!-- factpipe:hero:end -->
 
-Find **companies that are hiring for a role right now**, as one row per company: how many matching jobs they have open, which titles, departments and locations, how fast they are posting, and a link to their careers page. The data comes from 15,000+ company job boards on Greenhouse, Lever, Ashby, Workable and Recruitee, read through their official public APIs and refreshed daily. Use it for **sales prospecting** (a company hiring 12 account executives is buying sales tools), **recruiting agencies** (who needs people like your candidates) and **market research** ("who is hiring AI engineers?"). **$5 per 1,000 companies**, and you pay only for the company rows you get.
+Find **companies that are hiring for a role right now**, as one row per company: how many matching jobs they have open, which titles, departments and locations, how fast they are posting, and a link to their careers page. The data comes from 16,000+ company job boards on Greenhouse, Lever, Ashby, Workable and Recruitee, read through their official public APIs and refreshed daily. Use it for **sales prospecting** (a company hiring 12 account executives is buying sales tools), **recruiting agencies** (who needs people like your candidates) and **market research** ("who is hiring AI engineers?"). **$5 per 1,000 companies**, and you pay only for the company rows you get.
 
 ## Quick start
 
@@ -141,7 +141,7 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 
 ## Coverage
 
-Search-index build of 2026-09-25: **15,000+ company job boards** with **730,000+ open jobs**.
+The search index holds **16,000+ company job boards** with **450,000+ open jobs**. The table shows the build of 2026-09-25, when the index was larger:
 
 | ATS | Company boards | Open jobs |
 |---|---|---|
@@ -181,7 +181,7 @@ Only official, public, unauthenticated job-board APIs and feeds that the ATS ven
 
 ## factpipe Jobs & Hiring Data
 
-These Actors search the same daily index of 730,000+ open jobs from 15,000+ company job boards:
+These Actors search the same daily index of 450,000+ open jobs from 16,000+ company job boards:
 
 - [Jobs Feed API](https://apify.com/factpipe/ats-jobs-feed): every job, every filter, ranked by relevance.
 - [Remote Jobs API](https://apify.com/factpipe/remote-jobs-feed): remote and work-from-home jobs only, filtered by region or time zone.
