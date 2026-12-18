@@ -2,7 +2,7 @@
 
 <!-- factpipe:hero:start -->
 
-**Find companies hiring for any role across 15,000+ company job boards (Greenhouse, Lever, Ashby, Workable, Recruitee): one row per company with open roles, hiring velocity and locations. $5 per 1,000 companies.**
+**Find companies hiring for any role across 16,000+ company job boards (Greenhouse, Lever, Ashby, Workable, Recruitee): one row per company with open roles, hiring velocity and locations. $5 per 1,000 companies.**
 
 | Company | Matching jobs | Open jobs | Posted 30d | Velocity |
 |---|---|---|---|---|

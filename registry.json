@@ -1218,9 +1218,9 @@
       },
       "listing": {
         "title": "Remote Jobs API — Remote & Work-From-Home Jobs Feed",
-        "description": "Remote and work-from-home jobs from 15,000+ companies' official Workday, Greenhouse, Lever, Ashby, Workable and Recruitee job boards. Filter by region or time zone, ranked by relevance. $3 per 1,000 jobs.",
+        "description": "Remote and work-from-home jobs from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Workable and Recruitee job boards. Filter by region or time zone, ranked by relevance. $3 per 1,000 jobs.",
         "seoTitle": "Remote Jobs API: Remote & Work-From-Home Jobs Feed",
-        "seoDescription": "Remote and work-from-home jobs from 15,000+ career sites (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee). Region filters, daily feed. Pay per job.",
+        "seoDescription": "Remote and work-from-home jobs from 16,000+ career sites (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee). Region filters, daily feed. Pay per job.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
@@ -1322,9 +1322,9 @@
       },
       "listing": {
         "title": "Companies Hiring — Hiring Signals & Sales Leads by Role",
-        "description": "Find companies hiring for any role across 15,000+ company job boards (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee): one row per company with open roles, hiring velocity and locations. $5 per 1,000 companies.",
+        "description": "Find companies hiring for any role across 16,000+ company job boards (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee): one row per company with open roles, hiring velocity and locations. $5 per 1,000 companies.",
         "seoTitle": "Companies Hiring API: Hiring Signals & Sales Leads by Role",
-        "seoDescription": "Find companies hiring for any role across 15,000+ career sites incl. Workday: open roles, hiring velocity, locations, departments per company. Pay per company.",
+        "seoDescription": "Find companies hiring for any role across 16,000+ career sites incl. Workday: open roles, hiring velocity, locations, departments per company. Pay per company.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
