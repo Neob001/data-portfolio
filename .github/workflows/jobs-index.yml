@@ -49,10 +49,10 @@ jobs:
       # New Workday, Personio and Teamtailor career sites from the newest Common Crawl crawl (zipnum reads of
       # data.commoncrawl.org; each (crawl, host) unit is checkpointed in state/, so this is a ~1 min no-op until a
       # new crawl appears, and --max-blocks bounds a large one: the rest resumes the next night).
-      - name: Discover new career sites (Workday, Personio, Teamtailor, Pinpoint)
+      - name: Discover new career sites (Workday, Personio, Teamtailor, Pinpoint, Oracle)
         timeout-minutes: 20
         continue-on-error: true
-        run: python3 discover_boards.py --ats workday,personio,teamtailor,pinpoint --mode zipnum --crawls 1 --walk-back 0 --max-blocks 40
+        run: python3 discover_boards.py --ats workday,personio,teamtailor,pinpoint,oracle --mode zipnum --crawls 1 --walk-back 0 --max-blocks 40
 
       # New JazzHR companies from JazzHR's public job sitemaps (app.jazz.co/feeds/google/xml/0..4, listed in every
       # applytojob.com robots.txt; app.jazz.co robots.txt read first). 5 requests, ~20 MB; adds to jazzhr_candidates.json.
@@ -102,9 +102,11 @@ jobs:
       # boards at 150 min, so with ~25 min dedupe/shard the step ends inside 200 even when one platform slows down (11-30:
       # timed out at 200 with a fresh Mac file). build_report.queue_minutes shows which queue was slow.
       # Himalayas reader (--himalayas) off since the owner's decision of 2026-12-16: no Actor reads its part of the index.
+      # Oracle Recruiting Cloud (--oracle) on since 2026-12-19 (owner approval 2026-12-17): newest 2,000 jobs per site, own
+      # queue, 60 min. To undo, take the three --oracle options out; the Actors need no rebuild.
       - name: Build slim index
         timeout-minutes: 200
-        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --fetch-budget-min 150
+        run: node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 75 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --oracle --oracle-max-jobs 2000 --oracle-budget-min 60 --fetch-budget-min 150
 
       - name: Save validation state
         if: always()
