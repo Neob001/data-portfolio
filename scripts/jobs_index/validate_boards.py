@@ -72,6 +72,7 @@ POLICY = {
     'workday': (4, 0.25),
     # Personio /xml and Teamtailor /jobs.rss career-site feeds: one host per company, robots.txt of that host first,
     # 4 boards in parallel, one request start per 250 ms across the platform.
+    # Personio also gets the rate-limit cooldowns below (COOLDOWN_ATS).
     'personio': (4, 0.25),
     'teamtailor': (4, 0.25),
     # JazzHR career pages (HTML, <company>.applytojob.com/apply) and Pinpoint postings feeds (<company>.pinpointhq.com/
@@ -90,25 +91,92 @@ def log(*a):
     print(time.strftime('%H:%M:%S'), *a, file=sys.stderr, flush=True)
 
 
+# Platforms whose HTTP 429 pauses the whole platform queue, as in the nightly build (RATE_LIMIT in build_index.mjs).
+# Personio (measured 2026-12-19, CloudFront, no Retry-After): after ~770 requests in ~5 min at this script's pace every
+# further request gets 429. Without a pause the rest of the alphabetical list failed every night, was kept for
+# KEEP_PREV_DAYS and then dropped: on 2026-12-19 the index had no Personio site from n to z.
+COOLDOWN_ATS = ('personio',)
+# first_s doubling to max_s while no request is answered in between; after max_in_row pauses in a row, or budget_min
+# after the sweep started, the platform's remaining boards are left as they are for the next run. Each pause doubles
+# the spacing between request starts (at most max_interval_s); speed_up_after answered requests halve it again.
+COOLDOWN = {'first_s': 30, 'max_s': 300, 'max_in_row': 16, 'max_interval_s': 2.0, 'speed_up_after': 100, 'budget_min': 90}
+
+
 class Pacer:
-    def __init__(self, interval):
+    def __init__(self, interval, cooldown=False, budget_s=0):
         self.interval, self.lock, self.next, self.blocked = interval, threading.Lock(), 0.0, False
+        self.base, self.cooldown = interval, cooldown
+        self.pause_until, self.in_row, self.ok_streak, self.stopped = 0.0, 0, 0, False
+        self.refusals, self.pauses = 0, 0
+        self.ends_at = time.time() + budget_s if budget_s else 0
 
     def wait(self):
-        if self.interval <= 0:
+        if self.interval <= 0 and not self.cooldown:
             return
         with self.lock:
             now = time.time()
-            wait = max(0.0, self.next - now)
-            self.next = max(now, self.next) + self.interval
-        if wait:
-            time.sleep(wait)
+            start = max(now, self.next, self.pause_until)
+            self.next = start + self.interval
+        if start > now:
+            time.sleep(start - now)
+
+    def refused(self, retry_after=0):
+        """HTTP 429 on a COOLDOWN_ATS platform: unless a pause is running, pause its queue and slow the pacing."""
+        with self.lock:
+            self.refusals += 1
+            self.ok_streak = 0
+            now = time.time()
+            if self.pause_until > now or self.stopped:
+                return
+            self.in_row += 1
+            if self.in_row > COOLDOWN['max_in_row']:
+                self.stopped = True
+                return
+            pause = max(min(COOLDOWN['max_s'], COOLDOWN['first_s'] * 2 ** (self.in_row - 1)), retry_after)
+            self.pause_until = now + pause
+            self.interval = max(self.interval, min(COOLDOWN['max_interval_s'], max(self.interval * 2, 0.25)))
+            self.pauses += 1
+            pace = self.interval
+        log(f'  rate-limited (HTTP 429): pause {pause:.0f} s, then {pace:g} s between requests')
+
+    def answered(self):
+        """A request of a COOLDOWN_ATS platform was answered (anything but 429 / 5xx)."""
+        with self.lock:
+            self.in_row = 0
+            self.ok_streak += 1
+            if self.ok_streak >= COOLDOWN['speed_up_after'] and self.interval > self.base:
+                self.ok_streak = 0
+                self.interval = max(self.base, self.interval / 2)
+
+    def over(self):
+        """No further board of this platform in this run: too many pauses in a row, or its time is up."""
+        return self.stopped or bool(self.ends_at and time.time() >= self.ends_at)
+
+
+def _answered(pacer, code):
+    if pacer.cooldown and code != 429 and code < 500:
+        pacer.answered()
+
+
+def _refused(pacer, code, retry_after):
+    """HTTP 429 on a COOLDOWN_ATS platform -> True: ask again, the next pacer.wait() sits out the pause (however often
+    it takes: the board is not at fault); False: the platform's queue is over for this run. None: not our case."""
+    if not (pacer.cooldown and code == 429):
+        return None
+    seconds = int(retry_after) if retry_after and retry_after.isdigit() else 0
+    if seconds > 300:
+        pacer.blocked = seconds  # long block, as in get(): stop calling this platform, main() records the ban
+        return False
+    pacer.refused(seconds)
+    return not pacer.over()
 
 
 def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=None):
     """-> (status, body) ; status 0 on network failure after retries. body (dict) -> JSON POST."""
     delay = 2
-    for attempt in range(retries + 1):
+    attempt = -1
+    while attempt < retries:
+        attempt += 1
         pacer.wait()
         headers = {'User-Agent': UA, 'Accept': accept or ('application/json' if want_json else 'text/html'), 'Accept-Language': 'en-US'}
         data = None
@@ -119,11 +187,19 @@ def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=Non
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 body = r.read()
+                _answered(pacer, r.status)
                 return r.status, (json.loads(body) if want_json else body.decode('utf-8', 'replace'))
         except urllib.error.HTTPError as e:
             ra = e.headers.get('Retry-After') if e.headers else None
             if e.code == 429 and ra and ra.isdigit() and int(ra) > 300:
                 pacer.blocked = int(ra)  # long block: stop calling this host (circuit breaker), remember it
+                return 429, None
+            _answered(pacer, e.code)
+            again = _refused(pacer, e.code, ra)
+            if again is not None:
+                if again:
+                    attempt -= 1  # a pause, not a failed try
+                    continue
                 return 429, None
             if e.code in (429, 500, 502, 503, 504) and attempt < retries:
                 time.sleep(min(60, int(ra)) if ra and ra.isdigit() else delay)
@@ -333,13 +409,23 @@ ROBOTS_LOCK = threading.Lock()
 def get_robots(url, pacer, retries=1, timeout=30):
     """GET robots.txt with Accept: text/plain -> (status, text, content_type); status 0 when unreachable."""
     delay = 2
-    for attempt in range(retries + 1):
+    attempt = -1
+    while attempt < retries:
+        attempt += 1
         pacer.wait()
         req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'text/plain'})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
+                _answered(pacer, r.status)
                 return r.status, r.read(512 * 1024).decode('utf-8', 'replace'), r.headers.get('Content-Type') or ''
         except urllib.error.HTTPError as e:
+            _answered(pacer, e.code)
+            again = _refused(pacer, e.code, e.headers.get('Retry-After') if e.headers else None)
+            if again:
+                attempt -= 1  # a pause, not a failed try
+                continue
+            if again is not None:
+                return 429, '', (e.headers.get('Content-Type') if e.headers else '') or ''
             if e.code in (429, 500, 502, 503, 504) and attempt < retries:
                 time.sleep(delay)
                 delay *= 2
@@ -651,12 +737,25 @@ def check(ats, token, region, pacers, prev=None):
     return rec
 
 
+def oldest_first(items, done, ats):
+    """[(token, region)] with the longest-unchecked board first and never-checked candidates last. A board kept through
+    a rate limit keeps its old time stamp, so it comes before the boards that are merely due; with the alphabetical
+    order the end of the list was the part that never got its turn."""
+    def age(item):
+        prev = done.get((ats, item[0].lower(), item[1]))
+        return (1, 0) if prev is None else (0, prev.get('ts', 0))
+    return sorted(items, key=age)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ats', default='')
     ap.add_argument('--limit', type=int, default=0, help='max boards per ATS (0 = all)')
     ap.add_argument('--max-age-hours', type=float, default=20, help='skip boards checked more recently than this')
     ap.add_argument('--tokens', default='', help='only these board tokens (comma list), e.g. to re-check a few boards')
+    ap.add_argument('--cooldown-budget-min', type=float, default=COOLDOWN['budget_min'],
+                    help='platforms with rate-limit cooldowns (Personio): start no further board this many minutes '
+                         'after the sweep began; the rest stay as they are and come first in the next run')
     ap.add_argument('--max-new', type=int, default=0,
                     help='per ATS, check at most N never-checked candidates this run (0 = all); the rest wait for '
                          'the next run. Lets the nightly workflow work through workday_candidates.json incrementally.')
@@ -732,13 +831,16 @@ def main():
     deferred = {a: n - args.max_new for a, n in new_count.items() if args.max_new and n > args.max_new}
     if deferred:
         log('never-checked candidates left for later runs (--max-new):', deferred)
+    for ats in COOLDOWN_ATS:
+        if ats in per_ats:
+            per_ats[ats] = oldest_first(per_ats[ats], done, ats)
     if args.limit:
         per_ats = {a: v[:args.limit] for a, v in per_ats.items()}
     log('to check:', {a: len(v) for a, v in per_ats.items()}, '| already fresh:', len(done))
 
     pacers = {}
     for ats, (_, interval) in POLICY.items():
-        pacers[ats] = Pacer(interval)
+        pacers[ats] = Pacer(interval, cooldown=ats in COOLDOWN_ATS, budget_s=args.cooldown_budget_min * 60 if ats in COOLDOWN_ATS else 0)
         pacers[f'{ats}_page'] = Pacer(max(interval, 0.25))
     lock = threading.Lock()
     t0 = time.time()
@@ -747,6 +849,10 @@ def main():
         def run(ats, tok, region):
             if pacers[ats].blocked:
                 return  # host asked us to back off for a long time; leave the rest for the next run
+            if pacers[ats].over():
+                with lock:
+                    counter[f'left_{ats}'] = counter.get(f'left_{ats}', 0) + 1
+                return  # too many pauses in a row or the platform's time is up: untouched, first in the next run
             prev = done.get((ats, tok.lower(), region))
             if ats == 'oracle' and prev and prev.get('ts', 0) >= t0:
                 return  # already checked in this run, as the site behind another candidate's URL name
@@ -755,6 +861,10 @@ def main():
             except Exception as e:  # noqa: BLE001 - one bad board never stops the sweep
                 rec = {'ats': ats, 'token': tok, 'status': -2, 'error': str(e)[:200], 'ts': time.time()}
             st = rec.get('status')
+            if st == 429 and pacers[ats].cooldown and (pacers[ats].over() or pacers[ats].blocked):
+                with lock:  # the platform's queue ended while this board was waiting: untouched, like the rest
+                    counter[f'left_{ats}'] = counter.get(f'left_{ats}', 0) + 1
+                return
             if (isinstance(st, int) and robots_transient(st) and prev and prev.get('status') == 200 and prev.get('jobs')
                     and prev.get('ts', 0) >= time.time() - KEEP_PREV_DAYS * 86400):
                 # Rate limit / outage tonight: keep the last good result (the build checks robots.txt again before reading).
@@ -797,6 +907,9 @@ def main():
         if pacers[ats].blocked:
             save_ban(ats, pacers[ats].blocked)
             log(f'{ats}: rate-limited (Retry-After {pacers[ats].blocked}s); ban recorded in state/bans.json, rest left for later')
+        if pacers[ats].refusals:
+            log(f"{ats}: {pacers[ats].refusals} rate-limited answers (HTTP 429), {pacers[ats].pauses} pauses, "
+                f"{counter.get(f'left_{ats}', 0)} boards left for the next run")
 
     oracle_sibling_names(done.values())
     boards = []
