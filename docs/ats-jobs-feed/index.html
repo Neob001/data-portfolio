@@ -51,6 +51,7 @@
 <div class="quick-facts"><span class="badge">$7 / 1,000</span><a class="button" href="https://apify.com/factpipe/ats-jobs-feed" target="_blank" rel="noopener">View on Apify Store</a></div>
 <h2 id="quick-start">Quick start</h2>
 <ol><li>Click <strong>Start</strong> with the prefilled input: <code>keywords: [&quot;engineer&quot;]</code>, <code>remote: &quot;remote_only&quot;</code>, <code>postedWithinDays: 7</code>, <code>maxResults: 20</code>. The run takes well under a minute.</li><li>You get the 20 most relevant remote engineering jobs posted in the last week (jobs with &quot;engineer&quot; in the title first, newest first among equals), each with company, locations, country codes, apply link and (where published) salary.</li><li>That first run costs at most <strong>$0.15</strong> (20 jobs × $0.007, plus the $0.01 run fee), which fits in Apify&#x27;s free monthly credit. Then change the filters or schedule the run with <code>sinceLastRun: true</code> to get a daily feed of new jobs only.</li></ol>
+<p><strong>Useful to you?</strong> A rating or a short review on the <a href="../ats-jobs-feed/">Apify Store page</a> helps other teams find this Actor.</p>
 <h2 id="what-you-get">What you get</h2>
 <p>One flat record per job opening:</p>
 <pre><code class="language-json">{
@@ -213,7 +214,6 @@ Yes. Run it through the Apify API or the official Python/JavaScript clients. You
 <ul><li><a href="../company-jobs-scraper/">Career Page Scraper</a>: give it a company <em>homepage</em> and it finds the careers page and ATS for you.</li></ul>
 <h2 id="reliability">Reliability</h2>
 <p>Official ATS APIs only. The Actor uses retries with backoff, per-host rate limits and structured failure reporting, and writes a <code>RUN_SUMMARY</code> record on every run. Its daily auto-test input has a built-in live fallback.</p>
-<p><strong>Found Jobs Feed useful?</strong> A short review on the <a href="../ats-jobs-feed/">Apify Store page</a> helps other teams find it.</p>
 </main>
 <footer class="site-footer">
   <div class="wrap">

@@ -24,6 +24,8 @@ Search **live job openings from 20,000+ companies** in one feed. The jobs come f
 2. You get the 20 most relevant remote engineering jobs posted in the last week (jobs with "engineer" in the title first, newest first among equals), each with company, locations, country codes, apply link and (where published) salary.
 3. That first run costs at most **$0.15** (20 jobs × $0.007, plus the $0.01 run fee), which fits in Apify's free monthly credit. Then change the filters or schedule the run with `sinceLastRun: true` to get a daily feed of new jobs only.
 
+**Useful to you?** A rating or a short review on the [Apify Store page](https://apify.com/factpipe/ats-jobs-feed) helps other teams find this Actor.
+
 ## What you get
 
 One flat record per job opening:
@@ -243,5 +245,3 @@ Yes. Run it through the Apify API or the official Python/JavaScript clients. You
 ## Reliability
 
 Official ATS APIs only. The Actor uses retries with backoff, per-host rate limits and structured failure reporting, and writes a `RUN_SUMMARY` record on every run. Its daily auto-test input has a built-in live fallback.
-
-**Found Jobs Feed useful?** A short review on the [Apify Store page](https://apify.com/factpipe/ats-jobs-feed) helps other teams find it.

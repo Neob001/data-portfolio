@@ -64,3 +64,7 @@ What this says:
 Basis for the counts: the index held 811,986 jobs from 25,785 boards on 12-21. The Workday part is still shrinking as planned (132,099 jobs on 12-21, expected 70,000 to 105,000 by 12-25), and Recruitee (12,574 jobs) ends 2027-02-10. The expected low point is about 740,000 jobs and 24,000 boards, so 600,000+ / 20,000+ keeps a margin of about 20%.
 
 Risk of the title change: positions for "job feed" (9) and others that lean on the present title may move. The run of 12-22 is the baseline; `scripts/store_rank.py` (branch `claude/store-rank`) repeats the same read, so the change can be judged after three and seven days and reversed if positions for greenhouse, ashby, workday or "job listings api" fall.
+
+## Apify's own quality score for Jobs Feed (Console > Insights > Actor quality, read 2026-12-22 on the owner's word)
+
+**88 of 100, "Better than 98% of Actors on the platform".** "Growing user base": better than 99% of Actors. "Actor running smoothly": yes. "Quality basics": "Your Actor meets our quality standards and there are no critical areas requiring immediate attention. To improve your score further, focus on promoting your Actor to increase usage and engagement." The page lists no missing item. So the ranking gap to the leaders is not a quality defect of the listing or the code; it is users, repeat use, reviews and saves.
