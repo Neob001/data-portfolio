@@ -1,5 +1,5 @@
 {
- "read_at": "2026-12-22T08:48:46Z",
+ "read_at": "2026-12-22T15:01:25Z",
  "owner": "factpipe",
  "limit": 40,
  "queries": [
@@ -62,18 +62,18 @@
   {
    "query": "job listings api",
    "ours": {
-    "ats-jobs-feed": 2
+    "ats-jobs-feed": 1
    },
    "top": [
-    {
-     "actor": "cleanscrape/google-jobs-scraper",
-     "users30": 28,
-     "title": "Google Jobs Scraper for Job Search and Job Listings API"
-    },
     {
      "actor": "factpipe/ats-jobs-feed",
      "users30": 256,
      "title": "Jobs Feed API \u2014 Workday, Greenhouse, Lever & Ashby Jobs"
+    },
+    {
+     "actor": "cleanscrape/google-jobs-scraper",
+     "users30": 28,
+     "title": "Google Jobs Scraper for Job Search and Job Listings API"
     },
     {
      "actor": "blackfalcondata/seek-scraper",
@@ -102,7 +102,7 @@
     },
     {
      "actor": "kestrel/airbnb-prices-calendar",
-     "users30": 202,
+     "users30": 203,
      "title": "Airbnb Scraper \u2014 Prices, Availability Calendar, Listings & API"
     },
     {
@@ -159,19 +159,19 @@
      "title": "Upwork Jobs Scraper: Upwork Job Alerts, Qualified Clients"
     },
     {
-     "actor": "fantastic-jobs/career-site-job-listing-feed",
-     "users30": 234,
-     "title": "Career Site Job Listing Feed"
-    },
-    {
      "actor": "memo23/stepstone-search-cheerio-ppr",
      "users30": 285,
      "title": "StepStone Scraper \u2014 Jobs, Salaries & Emails ($1/1K, No Login)"
     },
     {
-     "actor": "cleanrowdata/fresh-jobs-index",
-     "users30": 137,
-     "title": "Job Postings API: 1M+ Fresh Jobs (Greenhouse, Lever, Workday)"
+     "actor": "fantastic-jobs/career-site-job-listing-feed",
+     "users30": 234,
+     "title": "Career Site Job Listing Feed"
+    },
+    {
+     "actor": "automation-lab/linkedin-jobs-scraper",
+     "users30": 298,
+     "title": "LinkedIn Jobs Scraper"
     }
    ]
   },
@@ -314,11 +314,6 @@
      "title": "Glassdoor Jobs Scraper - Most Comprehensive"
     },
     {
-     "actor": "practicaltools/linkedin-jobs",
-     "users30": 57,
-     "title": "Advanced LinkedIn Jobs Scraper \u2013 Fast & Affordable"
-    },
-    {
      "actor": "ahmed_jasarevic/jooble-scraper",
      "users30": 18,
      "title": "Jooble Jobs Scraper \u2014 Salaries & Apply Links, 70+ Countries"
@@ -342,6 +337,11 @@
      "actor": "lergassy/wellfound-jobs-scraper",
      "users30": 11,
      "title": "Wellfound Jobs Scraper \u2014 Startup Jobs, Salary & Equity"
+    },
+    {
+     "actor": "haketa/apec-jobs-scraper",
+     "users30": 12,
+     "title": "APEC Jobs Scraper - France Cadre Jobs, Salary & Company"
     }
    ]
   },
@@ -520,7 +520,7 @@
    "query": "greenhouse",
    "ours": {
     "ats-jobs-feed": 2,
-    "ats-jobs-scraper": 38
+    "ats-jobs-scraper": 35
    },
    "top": [
     {
@@ -637,7 +637,7 @@
    "query": "ashby",
    "ours": {
     "ats-jobs-feed": 2,
-    "ats-jobs-scraper": 32
+    "ats-jobs-scraper": 29
    },
    "top": [
     {
@@ -998,11 +998,6 @@
      "title": "Workable Job Scraper \ud83d\udd25"
     },
     {
-     "actor": "wickfeed/ats-job-aggregator",
-     "users30": 1,
-     "title": "Greenhouse, Lever, Ashby, Workable Jobs Scraper + Job Monitor"
-    },
-    {
      "actor": "pulsedata/career-page-jobs-scraper",
      "users30": 4,
      "title": "Career Page Jobs Scraper: Workable, SmartRecruiters, Personio"
@@ -1028,14 +1023,19 @@
      "title": "Workable Jobs Scraper & API - All Companies, Remote, 24 Hours"
     },
     {
-     "actor": "fourwake/multi-ats-jobs-api",
-     "users30": 1,
-     "title": "Greenhouse, Lever, Ashby, Workable + More Jobs Scraper"
-    },
-    {
      "actor": "vocal_rhapsody/greenhouse-lever-ashby-jobs",
      "users30": 2,
      "title": "ATS Job Search API: Greenhouse, Lever, Ashby, Workable Jobs"
+    },
+    {
+     "actor": "bytepulselabs/workable-job-scraper",
+     "users30": 2,
+     "title": "Workable Job Scraper"
+    },
+    {
+     "actor": "fetch_cat/workable-jobs-scraper",
+     "users30": 0,
+     "title": "Workable Jobs Scraper"
     }
    ]
   },
@@ -1114,7 +1114,7 @@
     },
     {
      "actor": "blackfalcondata/naukri-jobs-feed",
-     "users30": 583,
+     "users30": 580,
      "title": "Naukri Jobs Scraper \ud83d\udcb0 Just $0.10/1k - Salary, Skills & Detail"
     },
     {
@@ -1180,7 +1180,7 @@
     },
     {
      "actor": "benthepythondev/remote-jobs-aggregator",
-     "users30": 191,
+     "users30": 193,
      "title": "Remote Jobs Scraper: Worldwide vs US-only Filter, 7 Boards"
     },
     {
@@ -1225,11 +1225,6 @@
      "title": "Instahyre Jobs Scraper \u2014 India Tech Jobs & Hiring Monitor"
     },
     {
-     "actor": "scrapemint/linkedin-jobs-scraper-pro",
-     "users30": 39,
-     "title": "LinkedIn Hiring Tracker Pro and Recruiter Contact Finder"
-    },
-    {
      "actor": "seibs.co/b2b-sales-triggers",
      "users30": 38,
      "title": "B2B Sales Triggers - Hiring Surge, Funding, Press, Exec Changes"
@@ -1263,29 +1258,24 @@
      "actor": "signalbase/signalbase-api",
      "users30": 13,
      "title": "Company Signals API: Funding, Hiring, Job Changes & M&A"
+    },
+    {
+     "actor": "santamaria-automations/website-job-extractor",
+     "users30": 15,
+     "title": "Website Job Extractor: Career Page Jobs & Hiring Signals"
     }
    ]
   },
   {
    "query": "companies hiring",
    "ours": {
-    "companies-hiring": 39
+    "companies-hiring": 35
    },
    "top": [
     {
      "actor": "getascraper/instahyre-jobs-scraper",
      "users30": 407,
      "title": "Instahyre Jobs Scraper: India Tech Jobs & Hiring Monitor"
-    },
-    {
-     "actor": "oswaldocarabano/getonbrd-jobs-scraper",
-     "users30": 23,
-     "title": "Get on Board Jobs Scraper \u2014 LATAM Tech Jobs with Salaries"
-    },
-    {
-     "actor": "monkey.d.scraping/linkedin-post-search-scraper",
-     "users30": 27,
-     "title": "LinkedIn Post Search Scraper | Leads & Hiring | $0.29/1K"
     },
     {
      "actor": "johnvc/greenhouse-job-board-api",
@@ -1298,19 +1288,19 @@
      "title": "LinkedIn Jobs Scraper \u2014 Jobs, Salary, Companies & Hiring Data"
     },
     {
+     "actor": "oswaldocarabano/getonbrd-jobs-scraper",
+     "users30": 23,
+     "title": "Get on Board Jobs Scraper \u2014 LATAM Tech Jobs with Salaries"
+    },
+    {
+     "actor": "monkey.d.scraping/linkedin-post-search-scraper",
+     "users30": 27,
+     "title": "LinkedIn Post Search Scraper | Leads & Hiring | $0.29/1K"
+    },
+    {
      "actor": "mambalabs/gtm-job-discovery",
      "users30": 2,
      "title": "Job Posting Monitor: Companies Hiring by Role for Clay"
-    },
-    {
-     "actor": "glasswing/linkedin-leads",
-     "users30": 0,
-     "title": "LinkedIn Jobs Scraper \u2014 Hiring Company Leads | $1.49/1k"
-    },
-    {
-     "actor": "b2bsearch/hiring-companies-finder",
-     "users30": 4,
-     "title": "Companies Hiring Now \u2014 Hiring Intent Signals & Decision Makers"
     },
     {
      "actor": "seibs.co/b2b-sales-triggers",
@@ -1321,24 +1311,29 @@
      "actor": "apimy/instahyre-jobs-scraper",
      "users30": 31,
      "title": "Instahyre Jobs Scraper \u2013 India Tech Jobs & Hiring Companies"
+    },
+    {
+     "actor": "b2bsearch/hiring-companies-finder",
+     "users30": 4,
+     "title": "Companies Hiring Now \u2014 Hiring Intent Signals & Decision Makers"
+    },
+    {
+     "actor": "memo23/simplyhired-jobs-scraper",
+     "users30": 19,
+     "title": "SimplyHired Jobs Scraper ($0.9/1K) \u2014 US Salaries & Companies"
     }
    ]
   },
   {
    "query": "job feed",
    "ours": {
-    "ats-jobs-feed": 9
+    "ats-jobs-feed": 7
    },
    "top": [
     {
      "actor": "memo23/google-jobs-scraper",
      "users30": 96,
      "title": "Google Jobs Scraper ($2.5/1K) \u2014 Apply Links, Salary & Emails"
-    },
-    {
-     "actor": "gio21/arbeitnow-jobs-scraper",
-     "users30": 25,
-     "title": "Arbeitnow Jobs Scraper - EU/DACH Jobs, No Login, $0.002/Job"
     },
     {
      "actor": "glitchbound/ats-jobs-scraper",
@@ -1366,11 +1361,6 @@
      "title": "Personio Jobs Feed | Public Career Pages"
     },
     {
-     "actor": "scrapewise/foundit-scraper",
-     "users30": 1,
-     "title": "Foundit Scraper - Monster India Jobs, Salaries & Companies"
-    },
-    {
      "actor": "factpipe/ats-jobs-feed",
      "users30": 256,
      "title": "Jobs Feed API \u2014 Workday, Greenhouse, Lever & Ashby Jobs"
@@ -1379,6 +1369,16 @@
      "actor": "getascraper/apna-co-scraper",
      "users30": 129,
      "title": "Apna.co Scraper: India Jobs Feed with Salaries & Posted Dates"
+    },
+    {
+     "actor": "gio21/arbeitnow-jobs-scraper",
+     "users30": 25,
+     "title": "Arbeitnow Jobs Scraper - EU/DACH Jobs, No Login, $0.002/Job"
+    },
+    {
+     "actor": "blackfalcondata/naukri-jobs-feed",
+     "users30": 580,
+     "title": "Naukri Jobs Scraper \ud83d\udcb0 Just $0.10/1k - Salary, Skills & Detail"
     }
    ]
   },
@@ -1392,18 +1392,13 @@
      "title": "Indeed Jobs Scraper - Most Comprehensive"
     },
     {
-     "actor": "blackfalcondata/naukri-jobs-feed",
-     "users30": 583,
-     "title": "Naukri Jobs Scraper \ud83d\udcb0 Just $0.10/1k - Salary, Skills & Detail"
-    },
-    {
      "actor": "neatrat/upwork-job-scraper",
      "users30": 306,
      "title": "Upwork Job Scraper"
     },
     {
      "actor": "johnvc/Google-Jobs-Scraper",
-     "users30": 512,
+     "users30": 504,
      "title": "Google Jobs Scraper"
     },
     {
@@ -1435,6 +1430,11 @@
      "actor": "gio21/wellfound-jobs-scraper",
      "users30": 215,
      "title": "Wellfound (AngelList) Jobs Scraper - Flat $0.003, No Fees"
+    },
+    {
+     "actor": "fantastic-jobs/career-site-job-listing-feed",
+     "users30": 234,
+     "title": "Career Site Job Listing Feed"
     }
    ]
   },
@@ -1602,9 +1602,9 @@
      "title": "Polish Jobs Aggregator (from $0.48/1K): Pracuj.pl & 9 more"
     },
     {
-     "actor": "memo23/eu-dividends-scraper",
-     "users30": 1,
-     "title": "European Stock Dividends & Yield Scraper"
+     "actor": "neatrat/google-play-store-reviews-scraper",
+     "users30": 397,
+     "title": "Google Play Store Reviews Scraper"
     }
    ]
   },
@@ -1682,7 +1682,7 @@
     },
     {
      "actor": "fatihtahta/bayt-jobs-scraper",
-     "users30": 39,
+     "users30": 36,
      "title": "Bayt Jobs Scraper | Fast & Reliable"
     },
     {
