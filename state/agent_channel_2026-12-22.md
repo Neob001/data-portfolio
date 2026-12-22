@@ -88,3 +88,29 @@ D. Take the agent's price view into the 12-28 price decision.
 Not proposed: removing the prefilled example values (they also serve the first run of a human visitor; effect on agents
 is reported by one blog author only), a status row for empty results (changes the output for existing users), an own
 MCP server.
+
+## Follow-up 2026-12-23 (owner: "yes, merge the branch, change the two texts, and read Insights")
+
+A. Merged (ecc30ef), beta build 0.1.36. Cloud comparison, live 0.1.35 against beta, same index build, same inputs:
+
+| Search (sample) | Rows identical | Run time live | Run time beta | Index scan live | Index scan beta |
+|---|---|---|---|---|---|
+| nurse, 5 rows | yes | 55 s | 11 s | 51.1 s | 7.6 s |
+| python + kubernetes (all), 20 rows | yes | 45 s | 11 s | 42.5 s | 7.8 s |
+| software engineer, 20 rows | yes | 47 s | 26 s | 43.6 s | 21.1 s |
+| ai, 20 rows | yes | 47 s | 54 s | 44.0 s | 50.2 s |
+| c++ in title, remote only, 20 rows | yes | 11 s | 10 s | 7.2 s | 5.7 s |
+| form example input (engineer, remote only, 7 days, with descriptions), 4 pairs | yes, all 4 | 9, 10, 22, 10 s | 52, 10, 10, 32 s | 4.8-17.9 s | 4.8-28.5 s |
+
+The example input reads 33 shards on both builds; its spread comes from the cloud container (the description stage,
+which the change does not touch, swung from 2.7 to 20.6 s in the same runs). The live rebuild was refused by the
+permission check: live is still 0.1.35.
+
+B. Both texts are in `actors/ats-jobs-feed/INPUT_SCHEMA.json` on main (7ce57af) and in the beta build; live with the
+next live build. Six other Actors carry the old texts (ats-jobs-scraper and the five made from it, remote-jobs-feed).
+
+C. Insights read once (Monetization, Acquisition, Debugging; Payouts not opened). Run origin is not shown anywhere.
+Acquisition, December to 12-22: 111 people viewed the Actor page, 27 the input page, 251 started the Actor. Referrers of
+page viewers: none 74%, www.google.com 10%, apify.com 7%, accounts.google.com 5%, console.apify.com 4%,
+mcp.apify.com 1%. More than half of the starters never opened the Actor page (API, integration or agent starts; the
+page does not split them). Agent share stays unmeasured.
