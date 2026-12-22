@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { fetchJson as libFetchJson, FetchError } from '../lib/http.js';
 import { compileSearch } from './filters.js';
 import { compileKeyword } from './keywords.js';
-import { TopK, rankCmp, newestCmp } from './rank.js';
+import { TopK, rankCmp, newestCmp, compileLinePrefilter } from './rank.js';
 import { createDeadline } from '../lib/deadline.js';
 import {
   parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseJobDetail, detailUrlFor, DETAIL_ATS, oracleListUrl, oracleParts, isOracleSiteNumber,
@@ -722,18 +722,21 @@ export async function readDirectory(index) {
  * Stream one shard into a fresh accumulator; on a network error the shard is re-read from the start
  * into a new accumulator (up to `attempts` times), so a retry never double-counts.
  * @param begin () => { add(job, boardHeader) }  @returns the accumulator of the successful attempt
+ * @param prefilter compileLinePrefilter() result: job lines that cannot pass the keyword filter are skipped unparsed
  */
-export async function scanShard(index, shard, begin, { attempts = 3, log = () => {} } = {}) {
+export async function scanShard(index, shard, begin, { attempts = 3, log = () => {}, prefilter = null } = {}) {
   let last;
   for (let a = 0; a < attempts; a += 1) {
     if (a) await new Promise((r) => setTimeout(r, 1000 * a));
     const acc = begin();
     let boards = {};
+    let possible = null; // raw-line test of this shard, known once its header line is read
     try {
       for await (const line of index.stream(index.base, shard.file)) {
+        if (possible && !possible(line)) continue; // cannot match the keywords: skip before parsing
         let rec;
         try { rec = JSON.parse(line); } catch { continue; }
-        if (rec._boards) { boards = rec._boards; continue; }
+        if (rec._boards) { boards = rec._boards; possible = prefilter ? prefilter.forShard(boards) : null; continue; }
         acc.add(expandIndexRecord(rec, boards, index.manifest.built_at), boards);
       }
       return acc;
@@ -760,6 +763,9 @@ export async function runFeed(opts, deps) {
   const nowMs = deps.now ? deps.now() : Date.now();
   const search = compileSearch(opts);
   const ranked = opts.keywords.some((k) => compileKeyword(k).phrase);
+  // deps.linePrefilter === false reads every line the long way (used to prove both ways give the same rows).
+  const prefilter = deps.linePrefilter === false ? null
+    : compileLinePrefilter(opts.keywords, opts.keywordMatch, opts.keywordScope || 'title_and_description');
   const tracker = deps.tracker || null;
   const pace = deps.pacer || hostPacer(deps.hostGaps);
   const deadline = deps.deadline || createDeadline();
@@ -1128,7 +1134,7 @@ export async function runFeed(opts, deps) {
                 local.push(job);
               },
             };
-          }, { log });
+          }, { log, prefilter });
         } catch (e) { if (first) shardFailed(i, e); return; }
         if (first) { summary.shards_read += 1; summary.matched += acc.c.matched; summary.skipped_seen += acc.c.skipped_seen; }
         top.dropped += acc.local.dropped;
