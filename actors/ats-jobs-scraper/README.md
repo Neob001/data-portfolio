@@ -16,7 +16,7 @@
 
 <!-- factpipe:hero:end -->
 
-A **Greenhouse jobs scraper**, **Lever jobs API**, **Ashby job board API**, plus **Workable jobs** and **Recruitee jobs**, in one Actor. Pick the applicant tracking systems (ATS) you want, optionally name companies, add keywords, and get every open job as flat, deduplicated JSON: title, department, locations, country codes, remote flag, salary range (where the employer publishes one), apply link and full description. It already knows 16,000+ company job boards. You can also paste any board URL ("https://job-boards.greenhouse.io/gitlab", "https://jobs.lever.co/acme") to fetch it live. **$3 per 1,000 jobs**, and you pay only for the jobs you get.
+A **Greenhouse jobs scraper**, **Lever jobs API**, **Ashby job board API**, plus **Workable jobs** and **Recruitee jobs**, in one Actor. Pick the applicant tracking systems (ATS) you want, optionally name companies, add keywords, and get every open job as flat, deduplicated JSON: title, department, locations, country codes, remote flag, salary range (where the employer publishes one), apply link and full description. It already knows 20,000+ company job boards. You can also paste any board URL ("https://job-boards.greenhouse.io/gitlab", "https://jobs.lever.co/acme") to fetch it live. **$3 per 1,000 jobs**, and you pay only for the jobs you get.
 
 ## Quick start
 
@@ -138,7 +138,7 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 
 ## Coverage
 
-The search index holds **450,000+ open jobs** on **16,000+ company job boards**. The table shows the build of 2026-09-25, when the index was larger:
+The search index holds **600,000+ open jobs** on **20,000+ company job boards**. The table shows the build of 2026-09-25:
 
 | ATS | Company boards | Open jobs |
 |---|---|---|
@@ -178,7 +178,7 @@ SmartRecruiters is deliberately **not** included, because its API host's robots.
 
 ## factpipe Jobs & Hiring Data
 
-These Actors search the same daily index of 450,000+ open jobs from 16,000+ company job boards:
+These Actors search the same daily index of 600,000+ open jobs from 20,000+ company job boards:
 
 - [Jobs Feed API](https://apify.com/factpipe/ats-jobs-feed): every job, every filter, ranked by relevance.
 - [Remote Jobs API](https://apify.com/factpipe/remote-jobs-feed): remote and work-from-home jobs only, filtered by region or time zone.

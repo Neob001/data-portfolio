@@ -1,8 +1,8 @@
-# Jobs Feed API — Workday, Greenhouse, Lever & Ashby Jobs
+# Career Site Jobs API — Workday, Greenhouse, Lever & Ashby
 
 <!-- factpipe:hero:start -->
 
-**Search 450,000+ live openings from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR, Pinpoint and Oracle job boards. Deduplicated JSON with salary, remote and location filters. $7 per 1,000 jobs.**
+**Search 600,000+ live openings from 20,000+ companies' official Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR, Pinpoint and Oracle job boards. Deduplicated JSON with salary, remote and location filters. $7 per 1,000 jobs.**
 
 | Title | Company | Locations | Workplace | Salary min |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@
 
 <!-- factpipe:hero:end -->
 
-Search **live job openings from 16,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR, Pinpoint and Oracle Recruiting Cloud. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$7 per 1,000 jobs** plus $0.01 per run that returns at least one job. Runs with no results are free.
+Search **live job openings from 20,000+ companies** in one feed. The jobs come from the **companies' own job boards** on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR, Pinpoint and Oracle Recruiting Cloud. Filter by keyword, location, country, remote, company, department, employment type and posting date. Keyword searches are **ranked by relevance** (title matches first), and you get flat, deduplicated JSON with salary ranges wherever the employer publishes them. **$7 per 1,000 jobs** plus $0.01 per run that returns at least one job. Runs with no results are free.
 
 ## Quick start
 
@@ -196,7 +196,7 @@ SmartRecruiters is deliberately **not** included, because its API host's robots.
 
 ## factpipe Jobs & Hiring Data
 
-These Actors search the same daily index of 450,000+ open jobs from 16,000+ company job boards:
+These Actors search the same daily index of 600,000+ open jobs from 20,000+ company job boards:
 
 - [Jobs Feed API](https://apify.com/factpipe/ats-jobs-feed) (this Actor): every job, every filter, ranked by relevance.
 - [Remote Jobs API](https://apify.com/factpipe/remote-jobs-feed): remote and work-from-home jobs only, filtered by region or time zone.
@@ -222,7 +222,7 @@ The search index is rebuilt daily. With `includeDescription` on (the default), e
 It covers the title, department, team and the first ~1,500 characters of each description, which is usually the role summary and the first requirements. Words that appear in most of one company's postings (its "About us" boilerplate) are matched per company. Use `keywordScope: "title"` for strict title searches.
 
 **Which companies are covered?**
-More than 16,000 company job boards with open jobs on Greenhouse, Lever, Ashby, Workable, Recruitee and Workday, plus the Personio and Teamtailor career sites added in October 2026, JazzHR and Pinpoint added in November 2026, and Oracle Recruiting Cloud in December 2026 (see Coverage). They were discovered from Common Crawl's public URL index and each was validated against its ATS API or feed. Use `companies` to restrict the search, or `companyUrls` for any board that isn't indexed.
+More than 20,000 company job boards with open jobs on Greenhouse, Lever, Ashby, Workable, Recruitee and Workday, plus the Personio and Teamtailor career sites added in October 2026, JazzHR and Pinpoint added in November 2026, and Oracle Recruiting Cloud in December 2026 (see Coverage). They were discovered from Common Crawl's public URL index and each was validated against its ATS API or feed. Use `companies` to restrict the search, or `companyUrls` for any board that isn't indexed.
 
 **Why do some jobs have no salary?**
 Only some employers publish pay: as structured ranges (mostly Ashby, Lever, Recruitee, Personio, Pinpoint and JazzHR) or as a stated range in the description, such as US pay-transparency ranges on Greenhouse. The first is `salary_source: "structured"`, the second `"description"` (read with fixed rules, only when the run reads the description). Pay is never estimated: a job that states none has `null` salary fields.

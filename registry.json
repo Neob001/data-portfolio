@@ -1131,10 +1131,10 @@
         "asOf": "2026-12-20"
       },
       "listing": {
-        "title": "Jobs Feed API — Workday, Greenhouse, Lever & Ashby Jobs",
-        "description": "Job listings API: 450,000+ job postings from 16,000+ companies on Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR & Pinpoint. Salary, seniority & remote filters. $7 per 1,000 jobs.",
+        "title": "Career Site Jobs API — Workday, Greenhouse, Lever & Ashby",
+        "description": "Job listings API: 600,000+ job postings from 20,000+ career sites on Workday, Oracle, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR & Pinpoint. Salary & remote filters. $7 per 1,000 jobs.",
         "seoTitle": "Job Listings API: Workday, Greenhouse, Lever & Ashby Jobs",
-        "seoDescription": "Job postings API: 450k+ open jobs from 16k company career sites (Workday, Greenhouse, Lever, Ashby, Personio...). Daily new-jobs feed, salary, seniority.",
+        "seoDescription": "Job postings API: 600k+ open jobs from 20k company career sites (Workday, Greenhouse, Lever, Ashby, Personio...). Daily new-jobs feed, salary, seniority.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
@@ -1218,9 +1218,9 @@
       },
       "listing": {
         "title": "Remote Jobs API — Remote & Work-From-Home Jobs Feed",
-        "description": "Remote and work-from-home jobs from 16,000+ companies' official Workday, Greenhouse, Lever, Ashby, Workable and Recruitee job boards. Filter by region or time zone, ranked by relevance. $3 per 1,000 jobs.",
+        "description": "Remote and work-from-home jobs from 20,000+ companies' official Workday, Greenhouse, Lever, Ashby, Workable and Recruitee job boards. Filter by region or time zone, ranked by relevance. $3 per 1,000 jobs.",
         "seoTitle": "Remote Jobs API: Remote & Work-From-Home Jobs Feed",
-        "seoDescription": "Remote and work-from-home jobs from 16,000+ career sites (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee). Region filters, daily feed. Pay per job.",
+        "seoDescription": "Remote and work-from-home jobs from 20,000+ career sites (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee). Region filters, daily feed. Pay per job.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
@@ -1322,9 +1322,9 @@
       },
       "listing": {
         "title": "Companies Hiring — Hiring Signals & Sales Leads by Role",
-        "description": "Find companies hiring for any role across 16,000+ company job boards (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee): one row per company with open roles, hiring velocity and locations. $5 per 1,000 companies.",
+        "description": "Find companies hiring for any role across 20,000+ company job boards (Workday, Greenhouse, Lever, Ashby, Workable, Recruitee): one row per company with open roles, hiring velocity and locations. $5 per 1,000 companies.",
         "seoTitle": "Companies Hiring API: Hiring Signals & Sales Leads by Role",
-        "seoDescription": "Find companies hiring for any role across 16,000+ career sites incl. Workday: open roles, hiring velocity, locations, departments per company. Pay per company.",
+        "seoDescription": "Find companies hiring for any role across 20,000+ career sites incl. Workday: open roles, hiring velocity, locations, departments per company. Pay per company.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"
@@ -1634,9 +1634,9 @@
       },
       "listing": {
         "title": "Bulk Job Postings Feed — All New Jobs Daily",
-        "description": "Every new job posting, every day: 450,000+ jobs from 16,000+ company career sites (Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee) as one bulk feed. Only jobs not delivered before.",
+        "description": "Every new job posting, every day: 600,000+ jobs from 20,000+ company career sites (Workday, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee) as one bulk feed. Only jobs not delivered before.",
         "seoTitle": "Bulk Job Postings Feed: All New Jobs Daily (Job Data Feed)",
-        "seoDescription": "Bulk job data feed: every new job posting from 16,000+ company career sites (Workday, Greenhouse, Lever, Ashby...) daily, only jobs not delivered before.",
+        "seoDescription": "Bulk job data feed: every new job posting from 20,000+ company career sites (Workday, Greenhouse, Lever, Ashby...) daily, only jobs not delivered before.",
         "categories": [
           "JOBS",
           "LEAD_GENERATION"

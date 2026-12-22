@@ -178,7 +178,7 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 
 ## factpipe Jobs & Hiring Data
 
-This Actor fetches jobs live from the career pages you give it. For search across many companies at once, the Actors below query a daily index of 450,000+ open jobs from 16,000+ company job boards:
+This Actor fetches jobs live from the career pages you give it. For search across many companies at once, the Actors below query a daily index of 600,000+ open jobs from 20,000+ company job boards:
 
 - [Jobs Feed API](https://apify.com/factpipe/ats-jobs-feed): every job, every filter, ranked by relevance.
 - [Remote Jobs API](https://apify.com/factpipe/remote-jobs-feed): remote and work-from-home jobs only, filtered by region or time zone.
