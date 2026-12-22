@@ -114,3 +114,6 @@ Acquisition, December to 12-22: 111 people viewed the Actor page, 27 the input p
 page viewers: none 74%, www.google.com 10%, apify.com 7%, accounts.google.com 5%, console.apify.com 4%,
 mcp.apify.com 1%. More than half of the starters never opened the Actor page (API, integration or agent starts; the
 page does not split them). Agent share stays unmeasured.
+
+Live since 2026-12-23 (owner: "yes, rebuild the 12 job Actors"): Jobs Feed build 0.1.38 carries the speed-up and both
+input texts; the 11 other job Actors were rebuilt from the same commit and each passed a small example run.
