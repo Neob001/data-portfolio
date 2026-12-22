@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { runFeed } from '../src/core/feed.js';
+import { runFeed, expandIndexRecord } from '../src/core/feed.js';
 import { normalizeInput } from '../src/core/filters.js';
-import { compileRanker, rankCmp, TopK } from '../src/core/rank.js';
+import { compileRanker, rankCmp, TopK, compileLinePrefilter, rawField } from '../src/core/rank.js';
 import { createTracker } from '../src/lib/incremental.js';
 import { fakeNetwork, sink, NOW, buildIndex } from './helpers.mjs';
 
@@ -158,4 +159,136 @@ test('live mode ranks too', async () => {
   });
   assert.equal(out.rows[0].job_id, RAMP_SECURITY);
   assert.ok(out.rows.every((x, i) => i === 0 || out.rows[i - 1].match_score >= x.match_score));
+});
+
+// ------------------------------------------------------------------ raw-line prefilter
+// The prefilter may keep a line the ranker then rejects; it must never drop one the ranker accepts.
+const slim = (o) => ({
+  job_id: 'greenhouse:acme:1', title: 'Analyst', company_name: 'Acme', company_board: 'acme', ats: 'greenhouse', department: null,
+  team: null, locations: ['Berlin, Germany'], posted_at: '2026-09-01T00:00:00.000Z', job_url: 'https://example.com/jobs/1',
+  description_snippet: 'We build things.', duplicate_sources: [], kw: '', ...o,
+});
+const PREFILTER_BOARDS = {
+  'greenhouse:acme': { t: 'acme', f: '2026-09-19T00:00:00Z', kw: 'kubernetes payroll nurses' },
+  'personio:eu:nord': { t: 'Nord', r: 'eu', f: '2026-09-19T00:00:00Z', kw: 'pflege' },
+  'himalayas:*': { f: '2026-09-19T00:00:00Z' },
+};
+const PREFILTER_JOBS = [
+  slim({ title: 'Registered Nurse (ICU)' }),
+  slim({ title: 'NURSE PRACTITIONER' }),
+  slim({ title: 'Analyst', department: 'Nursing', team: 'Night shift' }),
+  slim({ title: 'Analyst', kw: 'hospital nurses ward' }),
+  slim({ title: 'Analyst' }), // only the board's shared words can match
+  slim({ title: 'Analyst', company_board: 'Nord', ats: 'personio' }),
+  slim({ title: 'Analyst', company_board: 'other', ats: 'lever', kw: 'finance' }),
+  slim({ title: 'Ingénieur Logiciel', department: 'Développement' }),
+  slim({ title: 'Inge\u0301nieur systèmes' }), // decomposed accent
+  slim({ title: 'Senior C++ Developer', kw: 'c# .net' }),
+  slim({ title: 'Head of "People" \\ Culture', kw: 'python' }), // escapes in the title: must be kept
+  slim({ title: 'Staff Engineer\u2028Platform', kw: 'python django' }),
+  slim({ title: 'Ｆullwidth Ｅngineer ﬁnance' }), // NFKD turns these into plain letters
+  slim({ title: 'Software Engineer, AI', department: 'R&D', kw: 'machine learning llm' }),
+  slim({ title: 'Maintenance Technician', kw: 'repairs' }),
+  slim({ title: 'Account Executive', department: 'Sales', team: 'Enterprise', kw: 'quota saas' }),
+  slim({ title: 'Data Engineer', kw: 'python kubernetes airflow' }),
+  slim({ title: 'Krankenpfleger (m/w/d)', department: 'Pflege' }),
+  slim({ title: 'Full-Stack Developer', kw: 'fullstack react' }),
+  slim({ title: 'Analyst', department: 'Nursing', kw: undefined }), // no kw key at all
+  slim({ title: 'Analyst', department: 'Nursing "A" ward', team: 'Zebra \\ crossing' }), // escapes outside the title
+  slim({ title: 'Kitchen Porter', job_id: 'himalayas:x:9', ats: 'himalayas', company_board: 'x', kw: 'dishes nurse' }),
+];
+const PREFILTER_KEYWORDS = [
+  ['nurse'], ['Nurse', 'pflege'], ['ingenieur'], ['ingénieur'], ['développement'], ['c++'], ['c#'], ['.net'], ['ai'], ['r&d'],
+  ['software engineer'], ['head of'], ['people'], ['python', 'kubernetes'], ['python', 'django'], ['machine learning engineer', 'llm'],
+  ['account executive'], ['full stack', 'fullstack', 'full-stack'], ['finance'], ['fullwidth engineer'], ['payroll'], ['zebra'],
+  ['the'], ['krankenpfleger'], ['night shift'], ['enterprise sales'],
+];
+
+test('raw-line prefilter never drops a line the ranker accepts, and does drop plain non-matches', () => {
+  let checked = 0;
+  let dropped = 0;
+  for (const keywords of PREFILTER_KEYWORDS) {
+    for (const match of ['any', 'all']) {
+      for (const scope of ['title', 'title_and_department', 'title_and_description']) {
+        const rank = compileRanker(keywords, match, scope);
+        const possible = compileLinePrefilter(keywords, match, scope).forShard(PREFILTER_BOARDS);
+        for (const rec of PREFILTER_JOBS) {
+          const line = JSON.stringify(rec);
+          const accepted = rank(expandIndexRecord(JSON.parse(line), PREFILTER_BOARDS)) !== null;
+          const kept = possible(line);
+          checked += 1;
+          if (!kept) dropped += 1;
+          assert.ok(kept || !accepted, `dropped a match: ${JSON.stringify(keywords)} ${match} ${scope} -> ${rec.title}`);
+        }
+      }
+    }
+  }
+  assert.ok(dropped > checked / 2, `the prefilter skips most non-matching lines (${dropped} of ${checked})`);
+});
+
+test('raw-line prefilter: what it keeps and why', () => {
+  const pre = (keywords, match, scope) => compileLinePrefilter(keywords, match, scope).forShard(PREFILTER_BOARDS);
+  const line = (o) => JSON.stringify(slim(o));
+  assert.equal(compileLinePrefilter([]), null, 'no keywords: nothing to prefilter');
+  assert.equal(compileLinePrefilter(['  ', '!!']), null, 'keywords without letters or digits count as none');
+  assert.equal(pre(['zebra'])(line({ title: 'Analyst', kw: 'finance' })), false);
+  assert.equal(pre(['nurse'])(line({ title: 'Analyst', company_board: 'other', kw: 'finance' })), false, 'another board: its shared words do not apply');
+  assert.equal(pre(['nurse'])(line({ title: 'Analyst' })), true, "the board's shared words (shard header) have it");
+  assert.equal(pre(['nurse'], 'any', 'title')(line({ title: 'Analyst' })), false, 'scope title ignores the shared words');
+  assert.equal(pre(['nurse'], 'any', 'title_and_department')(line({ title: 'Analyst', kw: 'nurse' })), false, 'kw is out of scope');
+  assert.equal(pre(['pflege'])(line({ title: 'Analyst', company_board: 'Nord', ats: 'personio' })), true, 'region-keyed board header');
+  assert.equal(pre(['zebra'])(line({ title: 'Say "hi"' })), true, 'a title with an escape is not trusted: the line is parsed');
+  assert.equal(pre(['zebra'])('{"title":"Analyst","kw":"plain words","later":"zebra"}'), true, 'kw not last: not trusted, parsed');
+  assert.equal(pre(['zebra'])('{"title":"Analyst","kw":"a\\u007aebra"}'), true, 'kw with an escape: not trusted, parsed');
+  assert.equal(pre(['zebra'])('{"title":"Analyst","kw":null}'), false);
+  assert.equal(pre(['python', 'zebra'], 'all')(line({ title: 'Python Developer' })), false);
+  assert.equal(pre(['python', 'zebra'], 'any')(line({ title: 'Python Developer' })), true);
+  assert.equal(pre(['zebra'])('{"_boards":{}}'), false, 'a header line is read before the prefilter exists, never through it');
+  assert.equal(rawField('{"a":"x","title":"T","department":null,"n":3}', 'title'), 'T');
+  assert.equal(rawField('{"a":"x","title":"T","department":null,"n":3}', 'department'), '');
+  assert.equal(rawField('{"a":"x","title":"T","department":null,"n":3}', 'team'), '');
+  assert.equal(rawField('{"a":"x","title":"T","department":null,"n":3}', 'n'), null);
+  assert.equal(rawField('{"title":"a\\"b"}', 'title'), null);
+});
+
+test('search rows are the same with and without the raw-line prefilter; slim records are flat with kw last', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'jobs-rank-'));
+  try {
+    const manifest = await buildIndex(dir);
+    const run = async (input, linePrefilter) => {
+      const out = sink();
+      const net = fakeNetwork();
+      const summary = await runFeed(normalizeInput({ includeDescription: false, maxResults: 100, ...input }), {
+        ...out, indexBaseUrl: pathToFileURL(dir).href, now: () => NOW, hostGaps: {}, fetchJson: net.fetchJson, linePrefilter,
+      });
+      return { rows: out.rows, matched: summary.matched };
+    };
+    const inputs = [
+      { keywords: ['engineer'] }, { keywords: ['security', 'engineer'], keywordMatch: 'all' }, { keywords: ['sales'], keywordScope: 'title' },
+      { keywords: ['data'], keywordScope: 'title_and_department' }, { keywords: ['ai', 'remote'] }, { keywords: ['zebra'] },
+      { keywords: ['engineer'], remote: 'remote_only' }, { keywords: ['manager'], excludeKeywords: ['senior'] },
+    ];
+    let delivered = 0;
+    for (const input of inputs) {
+      const fast = await run(input);
+      const slow = await run(input, false);
+      assert.deepEqual(fast, slow, JSON.stringify(input));
+      delivered += fast.rows.length;
+    }
+    assert.ok(delivered > 5, 'the fixture searches do deliver rows');
+    // The prefilter cuts fields out of the raw line: that only works while records stay flat and kw stays last.
+    for (const sh of manifest.shards) {
+      const buf = await readFile(join(dir, sh.file));
+      const lines = (sh.file.endsWith('.br') ? brotliDecompressSync(buf) : gunzipSync(buf)).toString('utf8').trim().split('\n');
+      for (const l of lines.slice(1)) {
+        const rec = JSON.parse(l);
+        assert.equal(Object.keys(rec).pop(), 'kw', 'kw is the last field of a slim record');
+        for (const v of Object.values(rec)) {
+          assert.ok(v === null || typeof v !== 'object' || (Array.isArray(v) && v.every((x) => typeof x !== 'object')), `flat record: ${l.slice(0, 80)}`);
+        }
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
