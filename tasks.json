@@ -796,6 +796,45 @@
       }
     },
     {
+      "actor": "ats-jobs-feed",
+      "name": "jobs-feed-career-site-jobs-api",
+      "title": "Career site jobs API: new jobs from 20,000+ career sites",
+      "description": "Jobs posted in the last 24 hours on company career sites (Workday, Oracle, Greenhouse, Lever, Ashby and more), with company, location, remote flag and salary where published.",
+      "input": {
+        "postedWithinDays": 1,
+        "maxResults": 100,
+        "maxPerCompany": 2
+      }
+    },
+    {
+      "actor": "ats-jobs-feed",
+      "name": "jobs-feed-oracle-jobs-api",
+      "title": "Oracle jobs API: newest jobs from Oracle Recruiting Cloud",
+      "description": "Newest job postings from employers that recruit with Oracle Recruiting Cloud (hospitals, banks, universities, retailers), with location and apply link.",
+      "input": {
+        "ats": [
+          "oracle"
+        ],
+        "postedWithinDays": 7,
+        "maxResults": 100,
+        "maxPerCompany": 3
+      }
+    },
+    {
+      "actor": "ats-jobs-feed",
+      "name": "jobs-feed-greenhouse-jobs-api",
+      "title": "Greenhouse jobs API: newest Greenhouse job postings",
+      "description": "Newest job postings from thousands of companies' Greenhouse job boards, with department, location, remote flag and salary where published.",
+      "input": {
+        "ats": [
+          "greenhouse"
+        ],
+        "postedWithinDays": 7,
+        "maxResults": 100,
+        "maxPerCompany": 3
+      }
+    },
+    {
       "actor": "jobs-bulk-feed",
       "name": "new-jobs-last-24h-bulk",
       "title": "All new jobs from the last 24 hours (bulk feed)",
