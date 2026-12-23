@@ -51,48 +51,48 @@
 <p><strong>Workday:</strong> since November 2026, Workday refuses most requests from cloud servers, and we do not work around that. The Actor still recognises Workday companies, but most of them return no jobs at the moment. The row then says why in <code>reason</code>, and you are not charged for it.</p>
 <div class="quick-facts"><span class="badge">$2 / 1,000</span><a class="button" href="https://apify.com/factpipe/company-jobs-scraper" target="_blank" rel="noopener">View on Apify Store</a></div>
 <h2 id="quick-start">Quick start</h2>
-<ol><li>Click <strong>Start</strong> with the three prefilled inputs: GitLab&#x27;s Greenhouse board, Ramp&#x27;s Ashby board and the Red Hat homepage (the Actor finds Red Hat&#x27;s careers page and its Workday site). It finishes in under a minute.</li><li>You get up to 25 open jobs per company with title, location, seniority, salary where published, description and apply link.</li><li>That first run costs at most $0.15, well within Apify&#x27;s free monthly credit. Then paste your own company list or schedule it.</li></ol>
+<ol><li>Click <strong>Start</strong> with the three prefilled inputs: GitLab&#x27;s Greenhouse board, Ramp&#x27;s Ashby board and the Palantir homepage (the Actor finds Palantir&#x27;s careers page and its Lever board). It finishes in under a minute.</li><li>You get up to 25 open jobs per company with title, location, seniority, salary where published, description and apply link.</li><li>That first run costs at most $0.15, well within Apify&#x27;s free monthly credit. Then paste your own company list or schedule it.</li></ol>
 <h2 id="what-you-get">What you get</h2>
 <p>One flat record per live job posting, with the same fields as the other factpipe jobs Actors plus four fields that say what was detected:</p>
 <pre><code class="language-json">{
-  &quot;query&quot;: &quot;https://www.redhat.com&quot;,
+  &quot;query&quot;: &quot;https://www.palantir.com&quot;,
   &quot;found&quot;: true,
   &quot;reason&quot;: null,
   &quot;reason_detail&quot;: null,
-  &quot;careers_page_url&quot;: &quot;https://www.redhat.com/en/jobs&quot;,
-  &quot;detected_platform&quot;: &quot;workday&quot;,
-  &quot;job_id&quot;: &quot;workday:redhat.wd5/jobs:R-055739-1&quot;,
-  &quot;title&quot;: &quot;Principal Software Engineer - OpenShift Virtualization Windows Guests&quot;,
-  &quot;company_name&quot;: &quot;Red Hat&quot;,
-  &quot;company_board&quot;: &quot;redhat.wd5/jobs&quot;,
-  &quot;ats&quot;: &quot;workday&quot;,
+  &quot;careers_page_url&quot;: &quot;https://www.palantir.com/careers&quot;,
+  &quot;detected_platform&quot;: &quot;lever&quot;,
+  &quot;job_id&quot;: &quot;lever:palantir:808cd495-76c2-4c64-b4e1-53d3681a6dfd&quot;,
+  &quot;title&quot;: &quot;Workplace Operations Lead&quot;,
+  &quot;company_name&quot;: &quot;Palantir Technologies&quot;,
+  &quot;company_board&quot;: &quot;palantir&quot;,
+  &quot;ats&quot;: &quot;lever&quot;,
   &quot;department&quot;: null,
-  &quot;team&quot;: null,
-  &quot;employment_type&quot;: null,
-  &quot;seniority&quot;: &quot;senior&quot;,
-  &quot;workplace_type&quot;: &quot;hybrid&quot;,
-  &quot;locations&quot;: [&quot;Raanana&quot;],
-  &quot;country_codes&quot;: [&quot;IL&quot;],
+  &quot;team&quot;: &quot;Core Operations&quot;,
+  &quot;employment_type&quot;: &quot;full_time&quot;,
+  &quot;seniority&quot;: &quot;lead&quot;,
+  &quot;workplace_type&quot;: &quot;onsite&quot;,
+  &quot;locations&quot;: [&quot;New York, NY&quot;],
+  &quot;country_codes&quot;: [&quot;US&quot;],
   &quot;remote&quot;: false,
   &quot;salary_min&quot;: null,
   &quot;salary_max&quot;: null,
   &quot;salary_currency&quot;: null,
   &quot;salary_period&quot;: null,
   &quot;salary_source&quot;: null,
-  &quot;years_experience_min&quot;: 5,
+  &quot;years_experience_min&quot;: 3,
   &quot;visa_sponsorship&quot;: null,
-  &quot;posted_at&quot;: &quot;2026-10-22T00:00:00.000Z&quot;,
+  &quot;posted_at&quot;: &quot;2026-12-09T16:13:22.364Z&quot;,
   &quot;updated_at&quot;: null,
-  &quot;apply_url&quot;: &quot;https://redhat.wd5.myworkdayjobs.com/jobs/job/Raanana/Principal-Software-Engineer---OpenShift-Virtualization-Windows-Guests_R-055739-1/apply&quot;,
-  &quot;job_url&quot;: &quot;https://redhat.wd5.myworkdayjobs.com/jobs/job/Raanana/Principal-Software-Engineer---OpenShift-Virtualization-Windows-Guests_R-055739-1&quot;,
-  &quot;description_text&quot;: &quot;Job Summary:\nThe Red Hat OpenShift Virtualization team is looking for a Principal Software Engineer in Ra’anana Israel. …&quot;,
-  &quot;description_snippet&quot;: &quot;Job Summary: The Red Hat OpenShift Virtualization team is looking for a Principal Software Engineer …&quot;,
+  &quot;apply_url&quot;: &quot;https://jobs.lever.co/palantir/808cd495-76c2-4c64-b4e1-53d3681a6dfd/apply&quot;,
+  &quot;job_url&quot;: &quot;https://jobs.lever.co/palantir/808cd495-76c2-4c64-b4e1-53d3681a6dfd&quot;,
+  &quot;description_text&quot;: &quot;A World-Changing Company\n\nPalantir builds the world’s leading software for data-driven decisions and operations. …&quot;,
+  &quot;description_snippet&quot;: &quot;A World-Changing Company Palantir builds the world’s leading software for data-driven decisions and operations. …&quot;,
   &quot;description_status&quot;: &quot;included&quot;,
   &quot;duplicate_sources&quot;: [],
   &quot;match_score&quot;: null,
   &quot;matched_in&quot;: null,
-  &quot;source_url&quot;: &quot;https://redhat.wd5.myworkdayjobs.com/wday/cxs/redhat/jobs/jobs&quot;,
-  &quot;fetched_at&quot;: &quot;2026-10-22T10:23:38.067Z&quot;
+  &quot;source_url&quot;: &quot;https://api.lever.co/v0/postings/palantir?mode=json&quot;,
+  &quot;fetched_at&quot;: &quot;2026-12-23T14:39:59.474Z&quot;
 }</code></pre>
 <p><code>seniority</code>, <code>years_experience_min</code>, <code>visa_sponsorship</code> and salaries stated in the description (<code>salary_source: &quot;description&quot;</code>) are read from the posting by fixed rules (no AI). Contact details inside descriptions are redacted.</p>
 <p>A company without jobs gets <strong>one free row</strong> (<code>found: false</code>) that says why, for example:</p>
@@ -133,7 +133,7 @@ and edit the input to fit your own data.</p>
 <pre><code class="language-bash">curl &quot;https://api.apify.com/v2/acts/factpipe~company-jobs-scraper/run-sync-get-dataset-items?token=YOUR_APIFY_TOKEN&quot; \
   -X POST \
   -H &quot;Content-Type: application/json&quot; \
-  -d &#x27;{&quot;companyUrls&quot;: [&quot;https://boards.greenhouse.io/gitlab&quot;, &quot;https://jobs.ashbyhq.com/ramp&quot;, &quot;https://www.redhat.com&quot;], &quot;maxJobsPerCompany&quot;: 25}&#x27;</code></pre>
+  -d &#x27;{&quot;companyUrls&quot;: [&quot;https://boards.greenhouse.io/gitlab&quot;, &quot;https://jobs.ashbyhq.com/ramp&quot;, &quot;https://www.palantir.com&quot;], &quot;maxJobsPerCompany&quot;: 25}&#x27;</code></pre>
 
 <h3>Python (apify-client)</h3>
 <pre><code class="language-python">from apify_client import ApifyClient
@@ -144,7 +144,7 @@ run_input = {
   &quot;companyUrls&quot;: [
     &quot;https://boards.greenhouse.io/gitlab&quot;,
     &quot;https://jobs.ashbyhq.com/ramp&quot;,
-    &quot;https://www.redhat.com&quot;
+    &quot;https://www.palantir.com&quot;
   ],
   &quot;maxJobsPerCompany&quot;: 25
 }
@@ -164,7 +164,7 @@ const input = {
   &quot;companyUrls&quot;: [
     &quot;https://boards.greenhouse.io/gitlab&quot;,
     &quot;https://jobs.ashbyhq.com/ramp&quot;,
-    &quot;https://www.redhat.com&quot;
+    &quot;https://www.palantir.com&quot;
   ],
   &quot;maxJobsPerCompany&quot;: 25
 };
@@ -184,7 +184,7 @@ console.log(items);
 <p>Example: 1,000 jobs cost <strong>$2.00</strong>. You only pay for delivered results.</p>
 <h2 id="use-with-ai-agents-mcp">Use with AI agents (MCP)</h2>
 <p>AI agents can find, run and pay for this Actor on their own; nothing to set up on our side.</p>
-<ul><li><strong>Connect:</strong> add <code>https://mcp.apify.com?tools=factpipe/company-jobs-scraper</code> to Claude, ChatGPT, Cursor, VS Code or any other MCP client and sign in with your Apify account. The agent sees the input schema, a description of every output field and this README.</li><li><strong>Example:</strong> &quot;What jobs is Red Hat hiring for?&quot; becomes the input <code>{&quot;companyUrls&quot;: [&quot;https://www.redhat.com&quot;], &quot;maxJobsPerCompany&quot;: 25}</code>.</li><li><strong>Cap the spend:</strong> pass <code>maxTotalChargeUsd</code> when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the jobs already delivered; you are never charged above it.</li><li><strong>Output:</strong> flat JSON with the same fields on every run, read from the source by fixed rules (no language model, no estimates), so results can be cited as they are. <code>allFieldsDatasetUrl</code> in the run output has every field; <code>resultsDatasetUrl</code> has the table columns.</li></ul>
+<ul><li><strong>Connect:</strong> add <code>https://mcp.apify.com?tools=factpipe/company-jobs-scraper</code> to Claude, ChatGPT, Cursor, VS Code or any other MCP client and sign in with your Apify account. The agent sees the input schema, a description of every output field and this README.</li><li><strong>Example:</strong> &quot;What jobs is Palantir hiring for?&quot; becomes the input <code>{&quot;companyUrls&quot;: [&quot;https://www.palantir.com&quot;], &quot;maxJobsPerCompany&quot;: 25}</code>.</li><li><strong>Cap the spend:</strong> pass <code>maxTotalChargeUsd</code> when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the jobs already delivered; you are never charged above it.</li><li><strong>Output:</strong> flat JSON with the same fields on every run, read from the source by fixed rules (no language model, no estimates), so results can be cited as they are. <code>allFieldsDatasetUrl</code> in the run output has every field; <code>resultsDatasetUrl</code> has the table columns.</li></ul>
 <h2 id="factpipe-jobs-hiring-data">factpipe Jobs &amp; Hiring Data</h2>
 <p>This Actor fetches jobs live from the career pages you give it. For search across many companies at once, the Actors below query a daily index of 600,000+ open jobs from 20,000+ company job boards:</p>
 <ul><li><a href="../ats-jobs-feed/">Jobs Feed API</a>: every job, every filter, ranked by relevance.</li><li><a href="../remote-jobs-feed/">Remote Jobs API</a>: remote and work-from-home jobs only, filtered by region or time zone.</li><li><a href="../ats-jobs-scraper/">Greenhouse, Lever, Ashby &amp; Workday Jobs Scraper</a>: pick the applicant tracking systems and companies you want.</li><li><a href="../companies-hiring/">Companies Hiring</a>: one row per company that is hiring for a role, as sales leads or market research.</li><li><a href="../greenhouse-jobs-api/">Greenhouse Jobs API</a>: every Greenhouse job board in one search.</li><li><a href="../lever-jobs-api/">Lever Jobs API</a>: every Lever job board, with salary where published.</li><li><a href="../ashby-jobs-api/">Ashby Jobs API</a>: every Ashby job board: startup and AI jobs, with salary where published.</li><li><a href="../workday-jobs-api/">Workday Jobs API</a>: jobs from the Workday career sites of large employers: title, company, location, date and apply link.</li><li><a href="../jobs-bulk-feed/">Bulk Job Postings Feed</a>: every new job every day as one bulk feed, no search needed.</li><li><a href="../expired-jobs-checker/">Expired Jobs Checker</a>: is a job posting still open? Open/closed per job ID or URL.</li></ul>

@@ -22,7 +22,7 @@ Give it **any company website or careers page**: it finds the careers page, dete
 
 ## Quick start
 
-1. Click **Start** with the three prefilled inputs: GitLab's Greenhouse board, Ramp's Ashby board and the Red Hat homepage (the Actor finds Red Hat's careers page and its Workday site). It finishes in under a minute.
+1. Click **Start** with the three prefilled inputs: GitLab's Greenhouse board, Ramp's Ashby board and the Palantir homepage (the Actor finds Palantir's careers page and its Lever board). It finishes in under a minute.
 2. You get up to 25 open jobs per company with title, location, seniority, salary where published, description and apply link.
 3. That first run costs at most $0.15, well within Apify's free monthly credit. Then paste your own company list or schedule it.
 
@@ -32,44 +32,44 @@ One flat record per live job posting, with the same fields as the other factpipe
 
 ```json
 {
-  "query": "https://www.redhat.com",
+  "query": "https://www.palantir.com",
   "found": true,
   "reason": null,
   "reason_detail": null,
-  "careers_page_url": "https://www.redhat.com/en/jobs",
-  "detected_platform": "workday",
-  "job_id": "workday:redhat.wd5/jobs:R-055739-1",
-  "title": "Principal Software Engineer - OpenShift Virtualization Windows Guests",
-  "company_name": "Red Hat",
-  "company_board": "redhat.wd5/jobs",
-  "ats": "workday",
+  "careers_page_url": "https://www.palantir.com/careers",
+  "detected_platform": "lever",
+  "job_id": "lever:palantir:808cd495-76c2-4c64-b4e1-53d3681a6dfd",
+  "title": "Workplace Operations Lead",
+  "company_name": "Palantir Technologies",
+  "company_board": "palantir",
+  "ats": "lever",
   "department": null,
-  "team": null,
-  "employment_type": null,
-  "seniority": "senior",
-  "workplace_type": "hybrid",
-  "locations": ["Raanana"],
-  "country_codes": ["IL"],
+  "team": "Core Operations",
+  "employment_type": "full_time",
+  "seniority": "lead",
+  "workplace_type": "onsite",
+  "locations": ["New York, NY"],
+  "country_codes": ["US"],
   "remote": false,
   "salary_min": null,
   "salary_max": null,
   "salary_currency": null,
   "salary_period": null,
   "salary_source": null,
-  "years_experience_min": 5,
+  "years_experience_min": 3,
   "visa_sponsorship": null,
-  "posted_at": "2026-10-22T00:00:00.000Z",
+  "posted_at": "2026-12-09T16:13:22.364Z",
   "updated_at": null,
-  "apply_url": "https://redhat.wd5.myworkdayjobs.com/jobs/job/Raanana/Principal-Software-Engineer---OpenShift-Virtualization-Windows-Guests_R-055739-1/apply",
-  "job_url": "https://redhat.wd5.myworkdayjobs.com/jobs/job/Raanana/Principal-Software-Engineer---OpenShift-Virtualization-Windows-Guests_R-055739-1",
-  "description_text": "Job Summary:\nThe Red Hat OpenShift Virtualization team is looking for a Principal Software Engineer in Ra’anana Israel. …",
-  "description_snippet": "Job Summary: The Red Hat OpenShift Virtualization team is looking for a Principal Software Engineer …",
+  "apply_url": "https://jobs.lever.co/palantir/808cd495-76c2-4c64-b4e1-53d3681a6dfd/apply",
+  "job_url": "https://jobs.lever.co/palantir/808cd495-76c2-4c64-b4e1-53d3681a6dfd",
+  "description_text": "A World-Changing Company\n\nPalantir builds the world’s leading software for data-driven decisions and operations. …",
+  "description_snippet": "A World-Changing Company Palantir builds the world’s leading software for data-driven decisions and operations. …",
   "description_status": "included",
   "duplicate_sources": [],
   "match_score": null,
   "matched_in": null,
-  "source_url": "https://redhat.wd5.myworkdayjobs.com/wday/cxs/redhat/jobs/jobs",
-  "fetched_at": "2026-10-22T10:23:38.067Z"
+  "source_url": "https://api.lever.co/v0/postings/palantir?mode=json",
+  "fetched_at": "2026-12-23T14:39:59.474Z"
 }
 ```
 
@@ -172,7 +172,7 @@ Example: 1,000 jobs cost **$2.00**. You only pay for delivered results.
 AI agents can find, run and pay for this Actor on their own; nothing to set up on our side.
 
 - **Connect:** add `https://mcp.apify.com?tools=factpipe/company-jobs-scraper` to Claude, ChatGPT, Cursor, VS Code or any other MCP client and sign in with your Apify account. The agent sees the input schema, a description of every output field and this README.
-- **Example:** "What jobs is Red Hat hiring for?" becomes the input `{"companyUrls": ["https://www.redhat.com"], "maxJobsPerCompany": 25}`.
+- **Example:** "What jobs is Palantir hiring for?" becomes the input `{"companyUrls": ["https://www.palantir.com"], "maxJobsPerCompany": 25}`.
 - **Cap the spend:** pass `maxTotalChargeUsd` when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the jobs already delivered; you are never charged above it.
 - **Output:** flat JSON with the same fields on every run, read from the source by fixed rules (no language model, no estimates), so results can be cited as they are. `allFieldsDatasetUrl` in the run output has every field; `resultsDatasetUrl` has the table columns.
 
