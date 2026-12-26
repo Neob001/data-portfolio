@@ -195,6 +195,45 @@ class CooldownTest(unittest.TestCase):
         self.assertEqual(self.clock.slept.count(2) + self.clock.slept.count(4), 2)  # 2 s, 4 s, no queue pause
         self.assertEqual((p.refusals, p.pause_until, p.interval), (0, 0.0, 0.25))
 
+    def seed_two_ages(self):
+        """150 boards last checked 7 days ago (co000-co149) and 150 last checked 12 days ago (co150-co299)."""
+        tokens = self.seed(300, 7)
+        with open(v.CHECKPOINT, 'a') as f:
+            for t in tokens[150:]:
+                f.write(json.dumps({'ats': 'personio', 'token': t, 'status': 200, 'jobs': 1, 'name': t, 'name_src': 'page',
+                                    'checked': '2026-12-01', 'ts': self.clock.t - 12 * DAY}) + '\n')
+        return tokens
+
+    def test_sweep_time_limit_ends_the_run_in_time_and_drops_nobody(self):
+        """The fault of 2026-12-24: the sweep ran into the 180-minute step limit and the night had no index. With
+        --budget-min the sweep of every platform (here one without cooldowns) stops starting boards and ends normally."""
+        v.COOLDOWN_ATS = ()
+        tokens = self.seed_two_ages()
+        boards, last, started = self.sweep('--budget-min', '1', limit=10 ** 9)
+        self.assertLess(self.clock.t - started, 70)  # one minute plus the board that was under way
+        self.assertEqual(boards, set(tokens))  # boards.json is written and nobody is dropped
+        left = {t for t in tokens if last[t]['ts'] < started}
+        self.assertGreater(len(left), 50)
+        self.assertLess(len(left), 250)
+        self.assertEqual(self.platform.refused, 0)
+        # the longest-unchecked boards went first, although they are last in the alphabet
+        self.assertTrue(all(t >= 'co150' for t in self.platform.order[:20]), self.platform.order[:20])
+        # next night: what was left comes first; a run without the limit then reaches everybody
+        self.clock.t += DAY
+        self.sweep('--budget-min', '1', limit=10 ** 9)
+        self.assertEqual(set(self.platform.order[:20]) - left, set())
+        self.clock.t += DAY
+        boards, last, _ = self.sweep(limit=10 ** 9)
+        self.assertEqual(boards, set(tokens))
+        self.assertTrue(all(r['status'] == 200 and r['ts'] >= started for r in last.values()))  # all read in these 3 nights
+
+    def test_without_the_sweep_time_limit_the_order_is_unchanged(self):
+        v.COOLDOWN_ATS = ()
+        tokens = self.seed_two_ages()
+        boards, last, started = self.sweep(limit=10 ** 9)
+        self.assertEqual(self.platform.order, tokens)  # alphabetical, every board, as before
+        self.assertTrue(all(r['ts'] >= started for r in last.values()))
+
     def test_oldest_first(self):
         done = {('personio', 'b', None): {'ts': 5}, ('personio', 'c', None): {'ts': 1}, ('personio', 'd', None): {'ts': 3}}
         items = [('a', None), ('B', None), ('c', None), ('d', None)]

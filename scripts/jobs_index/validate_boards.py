@@ -756,6 +756,10 @@ def main():
     ap.add_argument('--cooldown-budget-min', type=float, default=COOLDOWN['budget_min'],
                     help='platforms with rate-limit cooldowns (Personio): start no further board this many minutes '
                          'after the sweep began; the rest stay as they are and come first in the next run')
+    ap.add_argument('--budget-min', type=float, default=0,
+                    help='whole sweep: start no further board of any platform this many minutes after the sweep began '
+                         '(0 = no limit). The boards not reached keep their last result and come first in the next '
+                         'run, so one slow night cannot run into the workflow step timeout and cost the nightly index.')
     ap.add_argument('--max-new', type=int, default=0,
                     help='per ATS, check at most N never-checked candidates this run (0 = all); the rest wait for '
                          'the next run. Lets the nightly workflow work through workday_candidates.json incrementally.')
@@ -831,7 +835,9 @@ def main():
     deferred = {a: n - args.max_new for a, n in new_count.items() if args.max_new and n > args.max_new}
     if deferred:
         log('never-checked candidates left for later runs (--max-new):', deferred)
-    for ats in COOLDOWN_ATS:
+    # With a time limit on the sweep every platform reads its longest-unchecked boards first: what one night leaves
+    # behind is first the next night, whatever its place in the alphabet.
+    for ats in (per_ats if args.budget_min else COOLDOWN_ATS):
         if ats in per_ats:
             per_ats[ats] = oldest_first(per_ats[ats], done, ats)
     if args.limit:
@@ -844,11 +850,17 @@ def main():
         pacers[f'{ats}_page'] = Pacer(max(interval, 0.25))
     lock = threading.Lock()
     t0 = time.time()
+    sweep_ends_at = t0 + args.budget_min * 60 if args.budget_min else 0
     counter = {'n': 0, 'ok': 0}
+    left_budget = {}
     with open(CHECKPOINT, 'a') as ck:
         def run(ats, tok, region):
             if pacers[ats].blocked:
                 return  # host asked us to back off for a long time; leave the rest for the next run
+            if sweep_ends_at and time.time() >= sweep_ends_at:
+                with lock:
+                    left_budget[ats] = left_budget.get(ats, 0) + 1
+                return  # the sweep's time is up (--budget-min): untouched, first in the next run
             if pacers[ats].over():
                 with lock:
                     counter[f'left_{ats}'] = counter.get(f'left_{ats}', 0) + 1
@@ -903,6 +915,8 @@ def main():
             pools.append(pool)
         for pool in pools:
             pool.shutdown(wait=True)
+    if left_budget:
+        log(f'time limit of the sweep reached ({args.budget_min:g} min): boards left for the next run:', left_budget)
     for ats in per_ats:
         if pacers[ats].blocked:
             save_ban(ats, pacers[ats].blocked)
