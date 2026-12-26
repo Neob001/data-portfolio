@@ -10,8 +10,8 @@
       "editor": "select",
       "items": {
         "type": "string",
-        "enum": ["greenhouse", "lever", "ashby", "workable", "recruitee", "workday", "personio", "teamtailor", "jazzhr", "oracle", "pinpoint"],
-        "enumTitles": ["Greenhouse", "Lever", "Ashby", "Workable", "Recruitee", "Workday", "Personio", "Teamtailor", "JazzHR", "Oracle Recruiting Cloud", "Pinpoint"]
+        "enum": ["greenhouse", "lever", "ashby", "workable", "recruitee", "workday", "personio", "teamtailor", "jazzhr", "oracle", "pinpoint", "icims"],
+        "enumTitles": ["Greenhouse", "Lever", "Ashby", "Workable", "Recruitee", "Workday", "Personio", "Teamtailor", "JazzHR", "Oracle Recruiting Cloud", "Pinpoint", "iCIMS"]
       }
     },
     "countries": {

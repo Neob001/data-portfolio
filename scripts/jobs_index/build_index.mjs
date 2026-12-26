@@ -52,6 +52,17 @@
 // WITHOUT --oracle its boards are left out even when boards.json has them: the rows have a new `ats` value, and an Actor
 // built before that value existed crashes on it (2026-11-17..19). Rebuild every jobs Actor first, then add the flag.
 // The sites of one pod share requisitions: a pod's sites are added together once all were read (mergeOraclePod).
+// iCIMS career portals (--icims, owner APPROVE 2026-12-26; OFF by default and not passed by the nightly workflow): one
+// host per portal (<portal>-<customer>.icims.com), robots.txt of that host first, then the paged HTML job list
+// (/jobs/search?pr=N&in_iframe=1) and, in a second pass, job pages for the JobPosting data (date, type, description),
+// only for jobs not read on an earlier night. No redirect is ever followed. One queue for the whole platform (every
+// portal is served by the same systems): >= --icims-gap-ms between request starts, lists until --icims-list-budget-min,
+// job pages until --icims-budget-min, at most --icims-max-jobs per portal and --icims-max-details new job pages per
+// portal per night. Portals are read longest-unread first; one not reached keeps its last list for <=
+// --icims-carry-days. State between nights: state/hosted/icims.jsonl.gz (lines, not one JSON text: it can pass Node's
+// string limit). HTTP 403 / 429 from RATE_LIMIT.stopAfterRefusals portals in a row ends the queue for the night.
+// WITHOUT --icims no iCIMS host is contacted: its boards are left out of the queues (also those of a --boards-from
+// file), and getText() refuses any icims.com address. As with Oracle: rebuild every jobs Actor first (new `ats` value).
 // Zero-token, deterministic. Needs node >= 22; imports only node builtins and the Actor's src/.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { gzipSync, gunzipSync, createGzip, createGunzip } from 'node:zlib';
@@ -65,7 +76,7 @@ import { execFile } from 'node:child_process';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../actors/ats-jobs-feed/src');
 const { fetchBoard, compactDetail, readJobPages, WORKDAY } = await import(join(SRC, 'feed.js'));
-const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod } = await import(join(SRC, 'core/transform.js'));
+const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod, JOB_PAGE_ATS } = await import(join(SRC, 'core/transform.js'));
 const { robotsVerdict } = await import(join(SRC, 'core/robots.js'));
 const { IndexWriter } = await import(join(SRC, 'index_writer.js'));
 const { fetchJson, FetchError } = await import(join(SRC, 'lib/http.js'));
@@ -91,12 +102,17 @@ const POLICY = {
   pinpoint: { workers: 3, gapMs: 500 },
   // Oracle pods answer a full list page in 1-13 s: 6 pods in flight, one request at a time each.
   oracle: { workers: 6, gapMs: 250 },
+  // iCIMS: every portal host is the same platform: 4 portals in flight, one request at a time each, 2 request starts/s
+  // over all of them (--icims-gap-ms).
+  icims: { workers: 4, gapMs: 500 },
 };
 const ONE_PER_HOST = new Set(['workday', 'oracle']); // several sites per host: one at a time
 const FEED_ATS = new Set(['personio', 'teamtailor']);
-const HOSTED_ATS = new Set(['jazzhr', 'pinpoint']);
-const ROBOTS_ATS = new Set(['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle']);
-const HOSTED_STATE = join(HERE, 'state', 'hosted');
+const HOSTED_ATS = new Set(['jazzhr', 'pinpoint', 'icims']);
+const ROBOTS_ATS = new Set(['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle', 'icims']);
+// Platforms whose refusals (HTTP 403; iCIMS also 429) from RATE_LIMIT.stopAfterRefusals boards in a row end their queue.
+const REFUSAL_STOP_ATS = new Set(['oracle', 'icims']);
+const ICIMS_URL = /^https:\/\/[a-z0-9-]+\.icims\.com\/(?:robots\.txt|jobs\/(?:search\?pr=\d+&in_iframe=1|\d+\/(?:[^/?#]+\/)?job\?in_iframe=1))$/;
 // JazzHR's public job sitemaps (listed in every applytojob.com robots.txt): which jobs are live, per company.
 const JAZZ_SITEMAP = (n) => `http://app.jazz.co/feeds/google/xml/${n}`;
 const JAZZ_SITEMAP_ROBOTS = 'https://app.jazz.co/robots.txt';
@@ -161,12 +177,21 @@ const { values: args } = parseArgs({
     'oracle-max-jobs': { type: 'string', default: '2000' }, // newest N jobs per site (200 per request)
     'oracle-site-budget-s': { type: 'string', default: '120' }, // stop paging one site after this long
     'oracle-budget-min': { type: 'string', default: '60' }, // stop starting Oracle sites after this long
+    icims: { type: 'boolean', default: false }, // also read the iCIMS career portals (see the note at the top)
+    'icims-budget-min': { type: 'string', default: '60' }, // the whole iCIMS queue (lists, then job pages) ends after this long
+    'icims-list-budget-min': { type: 'string', default: '40' }, // stop starting portal lists after this long (the rest: job pages)
+    'icims-max-jobs': { type: 'string', default: '1000' }, // jobs per portal, in the portal's own list order (20 per request on most)
+    'icims-max-details': { type: 'string', default: '20' }, // new job pages read per portal per night
+    'icims-carry-days': { type: 'string', default: '7' }, // a portal not read tonight keeps its last list for at most this long
+    'icims-gap-ms': { type: 'string', default: '0' }, // between request starts over all portals (0 = POLICY: 500)
+    'hosted-state': { type: 'string', default: join(HERE, 'state', 'hosted') }, // JazzHR / Pinpoint / iCIMS state between nights (tests: a temp dir)
     'emit-boards': { type: 'string', default: '' },
     'boards-from': { type: 'string', default: '' },
     'boards-from-max-age-h': { type: 'string', default: '36' },
     'boards-from-min-boards': { type: 'string', default: '500' },
   },
 });
+const HOSTED_STATE = resolve(args['hosted-state']);
 
 const UA = 'factpipe-jobs-index/1.0 (+https://apify.com/factpipe; job-board syndication)';
 const ROBOTS_AGENT = 'factpipe-jobs-index';
@@ -202,8 +227,14 @@ async function curlJson(url, { retries = 3, timeoutMs = 180000, minDelayMs = 200
  * retried with backoff; other HTTP errors throw a FetchError with .status. Company pages are never fetched here
  * (names come from boards.json).
  */
-async function getText(url, { accept = null, meta = false, retries = 2, timeoutMs = 60000 } = {}) {
-  if (!url.endsWith('/robots.txt') && !/\/xml(?:\?language=en)?$|\/jobs\.rss(?:\?offset=\d+)?$/.test(url)
+async function getText(url, { accept = null, meta = false, retries = 2, timeoutMs = 60000, noRedirect = false } = {}) {
+  // iCIMS: nothing without --icims; with it only robots.txt, list pages and job pages, and never a redirect (a portal
+  // may send a request on to its sign-in page, which its robots.txt disallows).
+  const icims = /^https?:\/\/[^/?#]*\.icims\.com(?:[:/?#]|$)/i.test(url);
+  if (icims && !args.icims) throw new Error(`iCIMS is switched off (no --icims): ${url} not requested`);
+  if (icims && !ICIMS_URL.test(url)) throw new Error(`not an iCIMS list or job page: ${url} not requested`);
+  const follow = !(noRedirect || (icims && !url.endsWith('/robots.txt')));
+  if (!icims && !url.endsWith('/robots.txt') && !/\/xml(?:\?language=en)?$|\/jobs\.rss(?:\?offset=\d+)?$/.test(url)
     && !/^https:\/\/[a-z0-9-]+\.applytojob\.com\/apply(?:\/[A-Za-z0-9]{6,80}\/[^/?#]*)?$/.test(url)
     && !/^https:\/\/[a-z0-9-]+\.pinpointhq\.com\/(?:postings\.json|(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?postings\/[0-9a-f-]{8,})$/.test(url)
     && !/^http:\/\/app\.jazz\.co\/feeds\/google\/xml\/\d$/.test(url)) throw new Error(`name from boards.json, not ${url}`);
@@ -215,7 +246,7 @@ async function getText(url, { accept = null, meta = false, retries = 2, timeoutM
     let contentType;
     try {
       if (args.transport === 'curl') {
-        const { stdout } = await execFileP('curl', ['-sS', '-L', '--compressed', '--max-time', String(Math.ceil(timeoutMs / 1000)), '-A', UA,
+        const { stdout } = await execFileP('curl', ['-sS', ...(follow ? ['-L'] : []), '--compressed', '--max-time', String(Math.ceil(timeoutMs / 1000)), '-A', UA,
           ...(accept ? ['-H', `accept: ${accept}`] : []), '-w', '\n%{http_code} %{content_type}', url], { maxBuffer: 256 * 1024 * 1024 });
         const nl = stdout.lastIndexOf('\n');
         const tail = stdout.slice(nl + 1);
@@ -223,7 +254,7 @@ async function getText(url, { accept = null, meta = false, retries = 2, timeoutM
         contentType = tail.slice(tail.indexOf(' ') + 1);
         text = stdout.slice(0, nl);
       } else {
-        const res = await fetch(url, { headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+        const res = await fetch(url, { headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: follow ? 'follow' : 'manual', signal: AbortSignal.timeout(timeoutMs) });
         status = res.status;
         contentType = res.headers.get('content-type') || '';
         text = await res.text();
@@ -476,6 +507,57 @@ async function saveHosted(ats, state) {
 }
 
 /**
+ * The same state as JSON lines (state/hosted/<ats>.jsonl.gz), read and written as a stream: iCIMS with a few hundred
+ * thousand jobs and their trimmed descriptions would pass Node's limit for one string (~512 MB) as a single JSON text.
+ * Lines: {"b": token, ...board} | {"d": job_id, "v": detail} | {"t": token, "at": time of the last try} | {"_end": 1}.
+ * A file without its _end line (a write cut short) is not used.
+ */
+export async function loadHostedLines(ats, dir = HOSTED_STATE) {
+  const state = { boards: {}, details: {}, tried: {} };
+  const input = createReadStream(join(dir, `${ats}.jsonl.gz`));
+  const gunzip = createGunzip();
+  let complete = false;
+  try {
+    const failed = new Promise((_, reject) => { input.once('error', reject); gunzip.once('error', reject); });
+    failed.catch(() => {});
+    const read = (async () => {
+      for await (const l of createInterface({ input: input.pipe(gunzip), crlfDelay: Infinity })) {
+        if (!l) continue;
+        const o = JSON.parse(l);
+        if (o._end) { complete = true; break; }
+        if (typeof o.b === 'string') { const { b, ...board } = o; state.boards[b] = board; }
+        else if (typeof o.d === 'string') state.details[o.d] = o.v || {};
+        else if (typeof o.t === 'string') state.tried[o.t] = o.at;
+      }
+    })();
+    await Promise.race([read, failed]);
+  } catch { complete = false; } finally {
+    input.destroy();
+    gunzip.destroy();
+  }
+  return complete ? state : { boards: {}, details: {}, tried: {} };
+}
+
+export async function saveHostedLines(ats, state, dir = HOSTED_STATE, now = Date.now()) {
+  const live = new Set();
+  for (const b of Object.values(state.boards)) for (const j of b.jobs) live.add(j.job_id);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `${ats}.jsonl.gz.tmp`);
+  const gz = createGzip({ level: 6 });
+  const done = new Promise((res, rej) => { gz.pipe(createWriteStream(tmp)).on('finish', res).on('error', rej); });
+  const line = async (o) => { if (!gz.write(`${JSON.stringify(o)}\n`)) await new Promise((r) => gz.once('drain', r)); };
+  await line({ version: 1, saved_at: new Date(now).toISOString() });
+  for (const [b, board] of Object.entries(state.boards)) await line({ b, ...board });
+  let details = 0;
+  for (const [d, v] of Object.entries(state.details)) if (live.has(d)) { await line({ d, v }); details += 1; } // only jobs still listed
+  for (const [t, at] of Object.entries(state.tried || {})) if (now - Date.parse(at) < 30 * 86400000) await line({ t, at });
+  gz.end(`${JSON.stringify({ _end: 1 })}\n`);
+  await done;
+  await rename(tmp, join(dir, `${ats}.jsonl.gz`));
+  return { boards: Object.keys(state.boards).length, jobs: live.size, details };
+}
+
+/**
  * JazzHR's public sitemaps -> Map(token -> Set(job id)) of live jobs, or null (robots.txt of app.jazz.co does not
  * allow them, or a file failed: then every board is read in rotated order instead).
  */
@@ -513,8 +595,15 @@ const jazzId = (job) => String(job.job_id).split(':').pop();
  * JazzHR: boards whose sitemap jobs changed (or never read) are read, never-read first, in daily-rotated order;
  * unchanged boards are carried from the cache (pass 2 still reads their missing job pages).
  */
-function planHosted(ats, list, state, live, { refreshDays, carryDays, now = Date.now() }) {
+export function planHosted(ats, list, state, live, { refreshDays, carryDays, now = Date.now() }) {
   const ageDays = (b) => (now - Date.parse(b?.fetched_at || 0)) / 86400000;
+  if (ats === 'icims') {
+    // Longest-unread first (never tried first): what one night's budget leaves behind is first the next night. A try
+    // that stored nothing (no open job, refused, failed) counts as a read here, or such portals would be first every night.
+    const last = Object.fromEntries(list.map((b) => { const tok = String(b.token).toLowerCase(); return [`${b.ats}:${b.token}`, state.boards[tok]?.fetched_at]; }));
+    const tried = Object.fromEntries(list.map((b) => [`${b.ats}:${b.token}`, state.tried?.[String(b.token).toLowerCase()]]));
+    return { order: oldestFirst(list, latestOf(last, tried)), carry: [], unchanged: new Set() };
+  }
   if (ats !== 'jazzhr' || !live) return { order: rotateDaily(list), carry: [], unchanged: new Set() };
   const order = [];
   const carry = [];
@@ -610,6 +699,11 @@ async function main() {
     boards = boards.filter((b) => b.ats !== 'oracle');
     if (boards.length < n) console.error(`oracle: ${n - boards.length} boards left out (no --oracle)`);
   }
+  if (!args.icims) {
+    const n = boards.length;
+    boards = boards.filter((b) => b.ats !== 'icims');
+    if (boards.length < n) console.error(`icims: ${n - boards.length} boards left out (no --icims)`);
+  }
   const limit = Number(args.limit) || 0;
   if (limit && boards.length > limit) {
     // Round-robin across ATSs so a subset build is representative.
@@ -628,6 +722,7 @@ async function main() {
   if (args['boards-from']) {
     fromFile = await readBoardsFile(args['boards-from'], { maxAgeH: Number(args['boards-from-max-age-h']) || 36,
       minBoards: Number(args['boards-from-min-boards']) || 0 });
+    if (!args.icims) fromFile.items = fromFile.items.filter((it) => it.board.ats !== 'icims'); // switched off: not from a file either
     fromFile.ats = [...new Set(fromFile.items.map((it) => it.board.ats))];
     if (fromFile.ok) {
       boards = boards.filter((b) => !fromFile.ats.includes(b.ats));
@@ -684,12 +779,14 @@ async function main() {
   const hostedCfg = {
     refreshDays: Number(args['jazzhr-refresh-days']) || 7,
     carryDays: Number(args['hosted-carry-days']) || 3,
-    maxDetails: { jazzhr: Number(args['jazzhr-max-details']) || 0, pinpoint: Number(args['pinpoint-max-details']) || 0 },
+    maxDetails: { jazzhr: Number(args['jazzhr-max-details']) || 0, pinpoint: Number(args['pinpoint-max-details']) || 0,
+      icims: Number(args['icims-max-details']) || 0 },
+    carryDaysOf: (a) => (a === 'icims' ? Number(args['icims-carry-days']) || 7 : Number(args['hosted-carry-days']) || 3),
   };
   /** Load a JazzHR / Pinpoint queue's state + (JazzHR) tonight's sitemaps -> its read order. Runs inside that queue, so the
    * sitemap download never delays the other platforms. */
   async function prepareHosted(a, list) {
-    const state = await loadHosted(a);
+    const state = a === 'icims' ? await loadHostedLines(a) : await loadHosted(a);
     const ts = Date.now();
     const live = a === 'jazzhr' ? await jazzSitemaps(Number(args['jazzhr-sitemaps'])) : null;
     if (a === 'jazzhr') console.error(`  jazzhr sitemaps read in ${((Date.now() - ts) / 1000).toFixed(0)}s`);
@@ -702,7 +799,7 @@ async function main() {
   const carriedJobs = (a, b, { requireFresh = true } = {}) => {
     const h = hosted[a];
     const cached = h?.state.boards[String(b.token).toLowerCase()];
-    if (!cached || (requireFresh && (Date.now() - Date.parse(cached.fetched_at || 0)) / 86400000 > hostedCfg.carryDays)) return null;
+    if (!cached || (requireFresh && (Date.now() - Date.parse(cached.fetched_at || 0)) / 86400000 > hostedCfg.carryDaysOf(a))) return null;
     // Drop jobs that left the sitemaps since the board was read (closed); jobs the sitemaps never listed stay.
     const ids = h.live?.get(String(b.token).toLowerCase()) || new Set();
     const listedThen = new Set(cached.sm || []);
@@ -719,10 +816,17 @@ async function main() {
     teamtailor: t0 + (Number(args['teamtailor-budget-min']) || 45) * 60000,
     ...(args.oracle ? { oracle: t0 + (Number(args['oracle-budget-min']) || 60) * 60000 } : {}),
   };
+  // iCIMS: its lists stop at queueEndsAt.icims (--icims-list-budget-min), its job pages (pass 2) at icCfg.endsAt.
+  const icCfg = { maxJobs: Number(args['icims-max-jobs']) || 1000, endsAt: t0 + (Number(args['icims-budget-min']) || 60) * 60000 };
+  if (args.icims) queueEndsAt.icims = Math.min(icCfg.endsAt, t0 + (Number(args['icims-list-budget-min']) || 40) * 60000);
   const fetchBudgetMin = Number(args['fetch-budget-min']) || 0;
   if (fetchBudgetMin > 0) {
     for (const a of queues.keys()) queueEndsAt[a] = Math.min(queueEndsAt[a] ?? Infinity, t0 + fetchBudgetMin * 60000);
+    icCfg.endsAt = Math.min(icCfg.endsAt, t0 + fetchBudgetMin * 60000);
   }
+  const icDeadline = { hasTimeFor: (ms) => Date.now() + ms < queueEndsAt.icims };
+  /** When pass 2 (job pages) of a JazzHR / Pinpoint / iCIMS queue ends. */
+  const pagesEndAt = (a) => (a === 'icims' ? icCfg.endsAt : queueEndsAt[a]);
   const queueDone = (a) => { (stats.queue_minutes ||= {})[a] = Math.round((Date.now() - t0) / 6000) / 10; };
   const wdCfg = {
     maxJobs: Number(args['workday-max-jobs']) || 300,
@@ -775,6 +879,7 @@ async function main() {
     const list = HOSTED_ATS.has(ats) ? await prepareHosted(ats, queued) : queued;
     let pol = POLICY[ats] || { workers: 2, gapMs: 500 };
     if (ats === 'workday') pol = { workers: Number(args['workday-workers']) || pol.workers, gapMs: Number(args['workday-gap-ms']) || pol.gapMs };
+    if (ats === 'icims') pol = { workers: pol.workers, gapMs: Math.max(250, Number(args['icims-gap-ms']) || pol.gapMs) }; // never faster than 4 starts/s
     const wait = pacer(pol.gapMs);
     let next = 0;
     const getJson = args.transport === 'curl' ? curlJson : fetchJson;
@@ -782,14 +887,16 @@ async function main() {
     const politeFetchJson = async (url, opts) => { await wait(); return getJson(url, { ...opts, ...limits }); };
     const politeFetchText = async (url) => { throw new Error(`name from boards.json, not ${url}`); };
     // robots.txt and feeds of the career-site platforms, paced with the platform's other requests.
-    const politeGetText = async (url, opts) => { await wait(); return getText(url, opts); };
+    // iCIMS: one repeat at most for a request that failed (429 / 5xx / network); a 403 is never repeated (getText).
+    const politeGetText = async (url, opts) => { await wait(); return getText(url, ats === 'icims' ? { ...opts, retries: Math.min(opts?.retries ?? 1, 1) } : opts); };
     let pauseUntil = 0; // rate-limit cooldown of this ATS's queue (all workers wait)
     let refusedAnswers = 0; // every refused answer of this queue, quick repeats included (Workday)
     let cooldowns = 0; // pauses in a row without a successful board in between
     let stopped = false; // circuit breaker tripped: no more boards of this ATS tonight
     const tries = new Map(); // board -> rate-limited attempts
     let okStreak = 0; // successful boards since the last 429 (or the last speed-up)
-    let refusedInRow = 0; // Oracle: sites that answered 403 (robots.txt or data) without a success in between
+    let refusedInRow = 0; // Oracle, iCIMS: sites that answered 403 (iCIMS also 429; robots.txt or data) without a success in between
+    let pagesRefusedInRow = 0; // iCIMS pass 2: portals in a row whose job page was refused (403 / 429)
     const ok429 = () => {
       refusedInRow = 0;
       cooldowns = 0;
@@ -842,6 +949,17 @@ async function main() {
           } else if (!ok) A.other_errors += 1;
         } });
     };
+    /** Boards not reached tonight keep their last read (<= the carry days old, JazzHR jobs filtered by tonight's sitemaps). */
+    const carryRest = async (rest) => {
+      for (const b of rest) {
+        const c = carriedJobs(ats, b, { requireFresh: !hosted[ats].unchanged.has(String(b.token).toLowerCase()) });
+        if (!c?.jobs.length) continue;
+        addLock = addLock.then(() => writer.addBoard({ ats: b.ats, token: b.token }, c.name || b.name || b.token, c.jobs));
+        await addLock;
+        hosted[ats].carried_boards += 1;
+        hosted[ats].carried_jobs += c.jobs.length;
+      }
+    };
     await Promise.all(Array.from({ length: pol.workers }, async () => {
       while (next < list.length) {
         if (!stopped && pauseUntil > Date.now() && !(queueEndsAt[ats] && Date.now() >= queueEndsAt[ats])) {
@@ -854,27 +972,19 @@ async function main() {
           stats.skipped_budget = (stats.skipped_budget || 0) + rest.length;
           (stats.skipped_budget_by_ats ||= {})[ats] = (stats.skipped_budget_by_ats[ats] || 0) + rest.length;
           console.error(`  ${ats}: time budget spent - skipping its remaining ${rest.length} boards this build`);
-          if (HOSTED_ATS.has(ats)) {
-            // Boards not reached tonight keep their last read (<= --hosted-carry-days old, JazzHR jobs filtered by tonight's sitemaps).
-            for (const b of rest) {
-              const c = carriedJobs(ats, b, { requireFresh: !hosted[ats].unchanged.has(String(b.token).toLowerCase()) });
-              if (!c?.jobs.length) continue;
-              addLock = addLock.then(() => writer.addBoard({ ats: b.ats, token: b.token }, c.name || b.name || b.token, c.jobs));
-              await addLock;
-              hosted[ats].carried_boards += 1;
-              hosted[ats].carried_jobs += c.jobs.length;
-            }
-          }
+          if (HOSTED_ATS.has(ats)) await carryRest(rest);
           break;
         }
         if (stopped || cooldowns > RATE_LIMIT.maxCooldowns) {
-          if (next < list.length) {
-            stats.skipped_rate_limited = (stats.skipped_rate_limited || 0) + (list.length - next);
-            (stats.skipped_rate_limited_by_ats ||= {})[ats] = (stats.skipped_rate_limited_by_ats[ats] || 0) + (list.length - next);
-            console.error(`  ${ats}: ${stats.by_ats[ats]?.stopped_by || (stopped ? 'stopped' : `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`)} - skipping its remaining ${list.length - next} boards this build`);
+          const rest = list.slice(next);
+          next = list.length; // claim the rest before any await (the other workers stop here)
+          if (rest.length) {
+            stats.skipped_rate_limited = (stats.skipped_rate_limited || 0) + rest.length;
+            (stats.skipped_rate_limited_by_ats ||= {})[ats] = (stats.skipped_rate_limited_by_ats[ats] || 0) + rest.length;
+            console.error(`  ${ats}: ${stats.by_ats[ats]?.stopped_by || (stopped ? 'stopped' : `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`)} - skipping its remaining ${rest.length} boards this build`);
           }
           stopped = true;
-          next = list.length;
+          if (ats === 'icims') await carryRest(rest); // refused tonight: the portals not asked keep their last list
           break;
         }
         if (ONE_PER_HOST.has(ats)) {
@@ -916,7 +1026,8 @@ async function main() {
           const known = hs ? { get: (id) => hs.details[id] } : null;
           const r = await fetchBoard(board, HOSTED_ATS.has(ats)
             ? { fetchText: politeGetText, skipName: true, robotsCache, robotsAgent: ROBOTS_AGENT, feedTimeoutMs: 90000,
-              maxDetails: 0, knownDetails: known } // job pages in pass 2, after every board's list
+              maxDetails: 0, knownDetails: known, // job pages in pass 2, after every board's list
+              ...(ats === 'icims' ? { maxJobs: icCfg.maxJobs, deadline: icDeadline } : {}) }
             : ats === 'workday'
             ? { fetchJson: site ? keep(askPage, true) : askPage, fetchText: site ? keep(askRobots, false) : askRobots,
               skipName: true, maxJobs: wdCfg.maxJobs, budgetMs: site ? Infinity : wdCfg.siteBudgetMs,
@@ -932,17 +1043,18 @@ async function main() {
             // Per-board cost: requests (feed / list pages + robots.txt fetches of new hosts) and wall time.
             s.requests = (s.requests || 0) + (r.pages ?? r.requests ?? 0) + (newHost ? 1 : 0);
             s.seconds = Math.round(((s.seconds || 0) + (Date.now() - bt0) / 1000) * 10) / 10;
-            if (ONE_PER_HOST.has(ats)) s.listed_total = (s.listed_total || 0) + (r.total || 0);
+            if (ONE_PER_HOST.has(ats) || ats === 'icims') s.listed_total = (s.listed_total || 0) + (r.total || 0);
             if (r.truncated) s.truncated = (s.truncated || 0) + 1;
           }
           if (hs) {
             s.jobs_robots_dropped = (s.jobs_robots_dropped || 0) + r.robots_dropped;
             const tok = String(b.token).toLowerCase();
+            if (hs.tried) hs.tried[tok] = new Date().toISOString();
             if (r.jobs.length) {
               // The list result, without the description when the job page holds it (JazzHR: kept in details).
               hs.boards[tok] = { name: r.company_name || b.name || b.token, fetched_at: r.jobs[0].fetched_at,
                 ...(hosted[ats].live ? { sm: [...(hosted[ats].live.get(tok) || [])] } : {}),
-                jobs: r.jobs.map((j) => ({ ...j, description_text: ats === 'jazzhr' ? null : (j.description_text || '').slice(0, 1500) || null })) };
+                jobs: r.jobs.map((j) => ({ ...j, description_text: JOB_PAGE_ATS.includes(ats) ? null : (j.description_text || '').slice(0, 1500) || null })) };
               hosted[ats].pass2.push({ board, name: r.company_name || b.name || b.token, jobs: r.jobs, read: true });
             } else { delete hs.boards[tok]; stats.empty += 1; }
             ok429();
@@ -972,7 +1084,18 @@ async function main() {
         } catch (e) {
           if (site?.notAsked || (site?.gaveUp && !site.refused && !site.pages)) { s.not_asked = (s.not_asked || 0) + 1; continue; } // the queue ended before it gave anything: neither read nor refused
           if (!(ats === 'workday' && e.status === 429 && !site && (tries.get(b) || 0) < RATE_LIMIT.retriesPerBoard)) siteDone(site?.gaveUp || e.status === 429 ? 'refused' : 'failed');
-          if (e.status === 429) {
+          if (ats === 'icims' && e.status === 429) {
+            // iCIMS: a rate limit pauses the queue and slows it (refused()), and the portal waits for another night: it
+            // is not asked again tonight. It counts towards the row of refusals that ends the queue.
+            refused(e, s);
+            s.refused = (s.refused || 0) + 1;
+            refusedInRow += 1;
+            if (refusedInRow >= RATE_LIMIT.stopAfterRefusals && !stopped) {
+              stopped = true;
+              s.stopped_refused = true;
+              console.error(`  ${ats}: ${refusedInRow} sites in a row answered HTTP 403 / 429 - stopping this ATS for tonight`);
+            }
+          } else if (e.status === 429) {
             // keepPages, the site gave up: its refusals were counted and waited out in keepPages (feed.js rethrows a
             // refused robots.txt as a new error, so the site's own flag is what tells). Not put back in the queue.
             const counted = Boolean(e.counted || site?.gaveUp);
@@ -986,16 +1109,17 @@ async function main() {
               continue;
             }
           }
-          if (ats === 'oracle' && (e.status === 403 || (e.robots && /\bHTTP 403\b/.test(e.message)))) {
-            // One customer's pod may refuse us (that pod is skipped). Many different ones in a row = Oracle itself does: stop.
+          if (REFUSAL_STOP_ATS.has(ats) && (e.status === 403 || (e.robots && /\bHTTP 403\b/.test(e.message)))) {
+            // One customer's pod / portal may refuse us (it is skipped). Many different ones in a row = the platform itself does: stop.
             s.refused = (s.refused || 0) + 1;
             refusedInRow += 1;
             if (refusedInRow >= RATE_LIMIT.stopAfterRefusals && !stopped) {
               stopped = true;
               s.stopped_refused = true;
-              console.error(`  ${ats}: ${refusedInRow} sites in a row answered HTTP 403 - stopping this ATS for tonight`);
+              console.error(`  ${ats}: ${refusedInRow} sites in a row answered HTTP 403${ats === 'icims' ? ' / 429' : ''} - stopping this ATS for tonight`);
             }
           }
+          if (hosted[ats]?.state.tried) hosted[ats].state.tried[String(b.token).toLowerCase()] = new Date().toISOString();
           if (hosted[ats]) {
             // Gone (404/410) or disallowed: forget it. A transient failure keeps last night's jobs (carry-over rules).
             const tok = String(b.token).toLowerCase();
@@ -1047,14 +1171,16 @@ async function main() {
       if (c?.jobs.length) items.push({ board: { ats: b.ats, token: b.token }, name: c.name || b.name || b.token, jobs: c.jobs, read: false });
     }
     h.carry = [];
-    const deadline = { hasTimeFor: (ms) => Date.now() + ms < queueEndsAt[ats] + 60000 };
+    const deadline = { hasTimeFor: (ms) => Date.now() + ms < pagesEndAt(ats) + (ats === 'icims' ? 0 : 60000) };
+    let pagesStopped = false; // iCIMS: job pages refused by RATE_LIMIT.stopAfterRefusals portals in a row
     let k = 0;
     await Promise.all(Array.from({ length: pol.workers }, async () => {
       while (k < items.length) {
         const it = items[k];
         k += 1;
         let jobs = it.jobs;
-        if (Date.now() < queueEndsAt[ats] && hostedCfg.maxDetails[ats] > 0 && jobs.some((j) => !(j.job_id in h.state.details))) {
+        // iCIMS: no job page once its lists (stopped) or its job pages (pagesStopped) were refused in a row.
+        if (Date.now() < pagesEndAt(ats) && !(ats === 'icims' && (pagesStopped || stopped)) && hostedCfg.maxDetails[ats] > 0 && jobs.some((j) => !(j.job_id in h.state.details))) {
           try {
             const p = await readJobPages(it.board, jobs, { fetchText: politeGetText, robotsCache, robotsAgent: ROBOTS_AGENT,
               maxDetails: hostedCfg.maxDetails[ats], knownDetails: known, deadline });
@@ -1062,7 +1188,18 @@ async function main() {
             s.job_pages_read = (s.job_pages_read || 0) + p.details.size;
             s.job_pages_failed = (s.job_pages_failed || 0) + p.details_failed;
             s.jobs_closed_on_page = (s.jobs_closed_on_page || 0) + p.closed;
-            for (const [id, d] of p.details) h.state.details[id] = compactDetail(d, ats === 'jazzhr');
+            for (const [id, d] of p.details) h.state.details[id] = compactDetail(d, JOB_PAGE_ATS.includes(ats));
+            if (ats === 'icims') {
+              if (p.refused) {
+                s.job_pages_refused = (s.job_pages_refused || 0) + 1;
+                pagesRefusedInRow += 1;
+                if (pagesRefusedInRow >= RATE_LIMIT.stopAfterRefusals && !pagesStopped) {
+                  pagesStopped = true;
+                  s.stopped_refused_pages = true;
+                  console.error(`  ${ats}: job pages of ${pagesRefusedInRow} portals in a row answered HTTP 403 / 429 - no further job page tonight`);
+                }
+              } else if (p.details.size) pagesRefusedInRow = 0;
+            }
             for (const id of p.no_data) h.state.details[id] = {}; // page without JobPosting data: not read again
             if (p.closed) {
               const open = new Set(p.jobs.map((j) => j.job_id));
@@ -1092,7 +1229,7 @@ async function main() {
       h.carried_jobs += c.jobs.length;
     }
     hostedReport[a] = { sitemap_companies: h.sitemap_boards, carried_unchanged: h.carried_unchanged, carried_boards: h.carried_boards,
-      carried_jobs: h.carried_jobs, cache: await saveHosted(a, h.state) };
+      carried_jobs: h.carried_jobs, cache: a === 'icims' ? await saveHostedLines(a, h.state) : await saveHosted(a, h.state) };
   }
   if (emit) {
     emit.gz.end(`${JSON.stringify({ _end: true, built_at: new Date().toISOString(), ats: Object.keys(stats.by_ats), boards: emit.boards, jobs: emit.jobs, empty: emit.empty, tried: emit.tried, by_ats: stats.by_ats })}\n`);
@@ -1114,6 +1251,8 @@ async function main() {
     workday_limits: { max_jobs_per_site: wdCfg.maxJobs, site_budget_s: wdCfg.siteBudgetMs / 1000, queue_budget_min: (wdCfg.endsAt - t0) / 60000,
       keep_pages: wdCfg.keepPages, refusal_budget: wdCfg.refusalBudget, quick_repeat: wdCfg.quickRepeat },
     oracle_limits: args.oracle ? { max_jobs_per_site: orCfg.maxJobs, site_budget_s: orCfg.siteBudgetMs / 1000 } : null,
+    icims_limits: args.icims ? { max_jobs_per_portal: icCfg.maxJobs, max_new_job_pages_per_portal: hostedCfg.maxDetails.icims, carry_days: hostedCfg.carryDaysOf('icims'),
+      list_budget_min: (queueEndsAt.icims - t0) / 60000, queue_budget_min: (icCfg.endsAt - t0) / 60000, gap_ms: Math.max(250, Number(args['icims-gap-ms']) || POLICY.icims.gapMs) } : null,
     queue_budget_min: Object.fromEntries(Object.entries(queueEndsAt).map(([a, at]) => [a, (at - t0) / 60000])),
     boards_skipped_budget_by_ats: stats.skipped_budget_by_ats || {},
     fetch_budget_min: fetchBudgetMin || null,

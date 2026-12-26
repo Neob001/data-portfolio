@@ -1,15 +1,18 @@
 // Pure logic: ATS board detection, API URLs, per-ATS job normalization and cross-ATS dedupe.
 // Shared by the Actor (live mode) and scripts/jobs_index/build_index.mjs (the jobs index).
 import { clean, cleanDescription, snippetOf, normKey, companyKey, decodeEntities } from './text.js';
-import { countryCodes } from './geo.js';
+import { countryCodes, isCountryCode } from './geo.js';
 import { parseXml, child, childrenOf, textOf } from './xml.js';
 
-export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'oracle', 'pinpoint'];
+export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'oracle', 'pinpoint', 'icims'];
 // Platforms whose boards are career sites rather than documented JSON APIs: robots.txt of the board's host is
 // read (Accept: text/plain) and must allow the paths we read BEFORE any other request to that host.
-export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle'];
+export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle', 'icims'];
 // Platforms whose list has no descriptions: each delivered job gets one detail call (detailUrlFor / parseJobDetail).
 export const DETAIL_ATS = ['workday', 'oracle'];
+// Platforms whose list is an HTML page without descriptions: the description (and posting date) is on each job's own
+// page, as schema.org JobPosting data (parseJobPage). A delivered job without one gets its page read.
+export const JOB_PAGE_ATS = ['jazzhr', 'icims'];
 // Job boards read through their own public API (not an employer's ATS board). Their jobs live in a separate part of
 // the index (manifest.agg, see index_format.js) that only Actors opting in read; ATS_LIST stays employer boards only.
 export const AGGREGATOR_SOURCES = ['himalayas'];
@@ -44,6 +47,7 @@ export const BOARD_PATTERNS = [
   { ats: 'teamtailor', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*(?:\.[a-z]{2})?)\.teamtailor\.com(?:[/?#]|$)/i, skip: TT_RESERVED },
   { ats: 'jazzhr', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*)\.applytojob\.com(?:[/?#]|$)/i, skip: HOSTED_RESERVED },
   { ats: 'pinpoint', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*)\.pinpointhq\.com(?:[/?#]|$)/i, skip: HOSTED_RESERVED },
+  { ats: 'icims', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*)\.icims\.com(?:[:/?#]|$)/i },
 ];
 const RESERVED_FIRST_SEGMENT = new Set(['embed', 'v1', 'j', 'api', 'jobs', 'static', 'assets']);
 
@@ -54,9 +58,10 @@ const RESERVED_FIRST_SEGMENT = new Set(['embed', 'v1', 'j', 'api', 'jobs', 'stat
 export function parseBoardRef(ref) {
   const s = String(ref ?? '').trim();
   if (!s) return null;
-  const explicit = s.match(/^(greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint):(?:(eu):)?([^\s/?#]+)$/i);
+  const explicit = s.match(/^(greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint|icims):(?:(eu):)?([^\s/?#]+)$/i);
   if (explicit) {
     const ats = explicit[1].toLowerCase();
+    if (ats === 'icims') return icimsToken(explicit[3]) ? { ats, token: icimsToken(explicit[3]) } : null;
     return withRegion({ ats, token: fixCase(ats, decodeURIComponent(explicit[3])) }, explicit[2] && ats === 'lever' ? 'eu' : null);
   }
   if (/\.oraclecloud\.com(?:[:/]|$)|^oracle:|^[a-z0-9][a-z0-9-]*\.fa(?:\.[a-z0-9.-]+)?\//i.test(s)) return parseOracleRef(s);
@@ -67,12 +72,13 @@ export function parseBoardRef(ref) {
     const token = decodeURIComponent(m[1]);
     if (p.skip?.includes(token.toLowerCase().split('.')[0])) continue;
     if (RESERVED_FIRST_SEGMENT.has(token.toLowerCase())) continue;
+    if (p.ats === 'icims' && !icimsToken(token)) continue;
     return withRegion({ ats: p.ats, token: fixCase(p.ats, token) }, p.region);
   }
   return null;
 }
 const withRegion = (b, region) => (region ? { ...b, region } : b);
-const fixCase = (ats, t) => (['greenhouse', 'recruitee', 'personio', 'teamtailor', 'jazzhr', 'pinpoint'].includes(ats) ? t.toLowerCase() : t);
+const fixCase = (ats, t) => (['greenhouse', 'recruitee', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'icims'].includes(ats) ? t.toLowerCase() : t);
 
 export function boardKey({ ats, token, region }) {
   return `${ats}${region ? `:${region}` : ''}:${String(token).toLowerCase()}`;
@@ -298,6 +304,7 @@ export function boardHost(board) {
   if (board.ats === 'teamtailor') return !t.includes('.') || TT_REGIONAL.test(t) ? `${t}.teamtailor.com` : t;
   if (board.ats === 'jazzhr') return `${t}.applytojob.com`;
   if (board.ats === 'pinpoint') return `${t}.pinpointhq.com`;
+  if (board.ats === 'icims') return `${t}.icims.com`;
   return null;
 }
 
@@ -317,6 +324,8 @@ export function robotsPathsFor(board) {
   // (single postings a tenant disallows are dropped job by job, see jobPathsFor).
   if (board.ats === 'jazzhr') return ['/apply', '/apply/'];
   if (board.ats === 'pinpoint') return ['/postings.json', '/en/postings/', '/postings/'];
+  // iCIMS: the job list pages and the job pages under /jobs/ (a job whose own path is disallowed is dropped, see jobPathsFor).
+  if (board.ats === 'icims') return ['/jobs/search?pr=0&in_iframe=1', '/jobs/'];
   return [];
 }
 
@@ -331,13 +340,20 @@ export function jobPathsFor(board, job) {
     const uuid = path.match(/\/postings\/([0-9a-f-]{8,})/i)?.[1];
     return uuid ? [path, `/postings/${uuid}`] : [path];
   }
+  // iCIMS portals disallow /jobs/*login, /jobs/*candidate, /jobs/*referral: a job whose title slug holds such a word
+  // ("referral-coordinator") is not read and not kept. Both the page's address and the one we request are checked.
+  if (board.ats === 'icims') return [path, `${path}?in_iframe=1`];
   return [path];
 }
+
+/** The address a job's page is read from (readJobPages, live descriptions). iCIMS: the page without the portal frame. */
+export const jobPageUrlFor = (job) => (job.ats === 'icims' ? `${job.job_url}?in_iframe=1` : job.job_url);
 
 export function apiUrlFor({ ats, token, region }) {
   if (ats === 'himalayas') return HIMALAYAS_API;
   if (ats === 'jazzhr') return `https://${boardHost({ ats, token })}/apply`;
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/postings.json`;
+  if (ats === 'icims') return icimsListUrl({ ats, token }, 0);
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/xml`;
   if (ats === 'teamtailor') return `https://${boardHost({ ats, token })}/jobs.rss`;
   if (ats === 'oracle') { // short form for source_url; the requests themselves are oracleListUrl / oracleDetailUrl
@@ -361,6 +377,7 @@ export function boardUrlFor({ ats, token, region }) {
   if (ats === 'himalayas') return `https://himalayas.app/companies/${encodeURIComponent(token)}/jobs`;
   if (ats === 'jazzhr') return `https://${boardHost({ ats, token })}/apply`;
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/`;
+  if (ats === 'icims') return `https://${boardHost({ ats, token })}/jobs/search?ss=1`;
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/`;
   if (ats === 'teamtailor') return `https://${boardHost({ ats, token })}/jobs`;
   if (ats === 'greenhouse') return `https://job-boards.greenhouse.io/${token}`;
@@ -386,6 +403,7 @@ export function atsOfUrl(url) {
   if (/^https?:\/\/[^/?#]+\.oraclecloud\.com[:/]/.test(u)) return 'oracle';
   if (/\.applytojob\.com\/|\/\/app\.jazz\.co\//.test(u)) return 'jazzhr';
   if (/\.pinpointhq\.com\//.test(u)) return 'pinpoint';
+  if (/^https?:\/\/[^/?#]+\.icims\.com[:/]/.test(u)) return 'icims';
   if (/\.jobs\.personio\.(?:de|com)\//.test(u)) return 'personio';
   // Teamtailor custom domains are recognised by the feed path.
   if (/\.teamtailor\.com\/|\/jobs\.rss(?:[?#]|$)/.test(u)) return 'teamtailor';
@@ -934,6 +952,133 @@ function pinpoint(board, p, companyName) {
   });
 }
 
+// ------------------------------------------------------------------ iCIMS career portals
+// An iCIMS customer publishes one or more career portals, each on its own host <portal>-<customer>.icims.com
+// (careers-acme, jobs-acme, uscareers-acme, careers-en-gb-acme ...). Token: the host label.
+//   list:  GET /jobs/search?pr=<page>&in_iframe=1   server-rendered HTML, pages from 0 ("Page 1 of 85" in its heading);
+//          a portal sets its own page size (20 in most) and its own columns (location, category, position type ...)
+//   job:   GET /jobs/<id>/<title-slug>/job?in_iframe=1   HTML with a schema.org JobPosting (description, datePosted,
+//          employmentType, address); HTTP 410 once the job is closed
+// in_iframe=1 is how a portal loads its own content when it is framed by the customer's site; the page itself links
+// its next pages that way. A removed portal answers every path, robots.txt included, with HTTP 404.
+// Not read: hosts without a hyphen (<customer>.icims.com is the customer's sign-in host, and the vendor's own hosts
+// such as login, community, cdn31) and portals that are not for the public: a customer's own staff (internal-acme,
+// employees-acme, intranet-acme, referral-acme), new hires (onboarding-acme), staffing agencies and vendors
+// (agency-acme, vendorrelations-acme).
+// Checked on archived copies of real portals (Common Crawl, December 2026), not yet on live answers.
+const ICIMS_TOKEN = /^[a-z0-9]+(?:-[a-z0-9]+)+$/;
+const ICIMS_STAFF_PORTAL = /internal|intranet|employees?$|referrals?\d*$|onboard(?:ing)?\d*$|^agenc|^vendor/;
+
+/** Host label of an iCIMS career portal -> the board token ("careers-acme"), or null when it is not one we read. */
+export function icimsToken(label) {
+  const t = String(label ?? '').toLowerCase();
+  if (t.length > 63 || !ICIMS_TOKEN.test(t)) return null;
+  return t.split('-').slice(0, -1).some((part) => ICIMS_STAFF_PORTAL.test(part)) ? null : t;
+}
+
+/** One page of a portal's job list (pages from 0). */
+export const icimsListUrl = (board, page = 0) => `https://${boardHost(board)}/jobs/search?pr=${page}&in_iframe=1`;
+
+/** Portal page <title> "... | Job Listings at <Company>" -> company name, else null. */
+export function icimsNameFromPage(html) {
+  const m = String(html || '').match(/<title[^>]*>([^<]{1,300})<\/title>/i);
+  const name = m ? plainField(m[1])?.match(/\bJob Listings at\s+(.{1,200})$/i)?.[1] : null;
+  return name && !/^(icims|unavailable)$/i.test(name) ? clean(name) : null;
+}
+
+/**
+ * iCIMS location text -> { locations, hints }. A portal writes "US-AL-Huntsville", "CA-ON-Toronto", "IN-Pune",
+ * "US-Remote" (country, state where there is one, place), several joined by " | ". Text of another form is kept as it is.
+ */
+export function icimsPlaces(text) {
+  const locations = [];
+  const hints = [];
+  for (const part of String(text ?? '').split(/\s+\|\s+/).map(clean).filter(Boolean)) {
+    const m = part.match(/^([A-Z]{2})-(?:([A-Z]{2,3})-)?(\S.*)$/);
+    if (!m || !isCountryCode(m[1])) { locations.push(part); continue; }
+    hints.push(m[1]);
+    locations.push(m[2] && !new RegExp(`,\\s*${m[2]}$`).test(m[3]) ? `${m[3]}, ${m[2]}` : m[3]);
+  }
+  return { locations, hints };
+}
+
+/**
+ * One page of an iCIMS job list -> { entries: [{ id, url, title, teaser, fields: { <column label>: value } }], page, pages }
+ * (page and pages from its "Page 3 of 85" heading, null when the list has no job). A job link to another host, or
+ * without a numeric id, is left out.
+ */
+export function icimsListEntries(board, html) {
+  const host = boardHost(board);
+  const s = String(html ?? '');
+  const head = s.match(/Search Results\s*Page\s+(\d+)\s+of\s+(\d+)/i);
+  const entries = [];
+  const seen = new Set();
+  for (const card of s.split(/<li[^>]*\bclass=["'][^"']*\biCIMS_JobCardItem\b[^"']*["'][^>]*>/i).slice(1)) {
+    const a = card.match(/<a\s+[^>]*href=["']([^"']+)["'][^>]*\bclass=["'][^"']*\biCIMS_Anchor\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i)
+      || card.match(/<a\s+[^>]*\bclass=["'][^"']*\biCIMS_Anchor\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
+    if (!a) continue;
+    let url;
+    try { url = new URL(decodeEntities(a[1]), `https://${host}/`); } catch { continue; }
+    const path = url.pathname.match(/^\/jobs\/(\d{1,12})\/(?:[^/]+\/)?job$/);
+    if (!path || url.hostname.toLowerCase() !== host || seen.has(path[1])) continue;
+    seen.add(path[1]);
+    const title = plainField(a[2].match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i)?.[1])
+      || plainField(a[0].match(/\btitle=["']([^"']*)["']/i)?.[1])?.replace(/^\d+\s+-\s+/, '') || null;
+    const fields = {};
+    const put = (label, value) => {
+      const k = plainField(label);
+      const v = plainField(value);
+      if (k && v && !(k in fields)) fields[k] = v;
+    };
+    for (const m of card.matchAll(/<span[^>]*\bfield-label\b[^>]*>([^<]*)<\/span>\s*<span[^>]*>([\s\S]*?)<\/span>/gi)) put(m[1], m[2]);
+    for (const m of card.matchAll(/<dt[^>]*\biCIMS_JobHeaderField\b[^>]*>([\s\S]*?)<\/dt>\s*<dd[^>]*>([\s\S]*?)<\/dd>/gi)) put(m[1], m[2]);
+    const teaser = card.match(/<div[^>]*\bclass=["'][^"']*\bdescription\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? null;
+    entries.push({ id: path[1], url: `https://${host}${url.pathname}`, title, teaser, fields });
+  }
+  return { entries, page: head ? Number(head[1]) : null, pages: head ? Number(head[2]) : null };
+}
+
+/**
+ * A portal that publishes no posting date answers datePosted = the moment of the request minus two years, and
+ * validThrough = that moment plus one year (5 of 26 archived portals, to the millisecond). Such a date says nothing
+ * about the job: exactly three years between the two, at a time of day that is not a whole minute.
+ */
+export function icimsFillerDate(postedAt, validThrough) {
+  const p = String(postedAt || '');
+  const v = String(validThrough || '');
+  return p.length === 24 && v.length === 24 && p.slice(4) === v.slice(4) && Number(v.slice(0, 4)) - Number(p.slice(0, 4)) === 3 && !p.endsWith(':00.000Z');
+}
+
+/** The first column of a list entry whose label matches. */
+const icimsField = (fields, rx) => Object.entries(fields).find(([k]) => rx.test(k))?.[1] ?? null;
+
+function icims(board, e, companyName) {
+  if (!e?.id || !e.title) return null;
+  const { locations, hints } = icimsPlaces(icimsField(e.fields, /^(?:job\s+)?locations?$/i) ?? icimsField(e.fields, /\blocations?\b/i));
+  const remote = /^(?:yes|remote|fully remote)$/i.test(icimsField(e.fields, /^(?:remote|work location type|workplace type)$/i) || '');
+  const job = finish(board, {
+    id: e.id,
+    title: e.title,
+    company_name: companyName,
+    department: icimsField(e.fields, /^(?:job\s+)?(?:category|department|job family)\b/i),
+    team: null,
+    employment_type: icimsField(e.fields, /^(?:position|employment|job)\s+type\b|^type$/i),
+    ...(remote ? { workplace_type: 'remote' } : {}),
+    locations,
+    country_hints: hints,
+    posted_at: null, // on the job page (JobPosting datePosted); a list's own date column has no fixed format
+    updated_at: null,
+    job_url: e.url,
+    apply_url: e.url,
+    description_text: null,
+  });
+  // The portal names each place's country itself: nothing is guessed from the place names ("Ontario, CA" is in the US).
+  if (hints.length === locations.length) job.country_codes = countryCodes([], hints);
+  // The list's two-line teaser stands in for the snippet until the job page was read.
+  if (e.teaser) job.description_snippet = snippetOf(cleanDescription(e.teaser));
+  return job;
+}
+
 // ------------------------------------------------------------------ Himalayas (remote job board, public JSON API)
 const HIMALAYAS_JOB_URL = /^https:\/\/himalayas\.app\/companies\/([a-z0-9][a-z0-9-]*)\/jobs\/([a-z0-9][a-z0-9-]*)\/?$/i;
 const HIMALAYAS_SENIORITY = { 'entry-level': 'entry', entry: 'entry', junior: 'entry', 'mid-level': 'mid', mid: 'mid', lead: 'lead',
@@ -993,16 +1138,18 @@ function ldBlocks(html) {
   return out;
 }
 
-const ldText = (v) => (v && typeof v === 'object' ? clean(v.name ?? v['@value'] ?? null) : clean(v));
+const ldPlain = (v) => (v && typeof v === 'object' ? clean(v.name ?? v['@value'] ?? null) : clean(v));
 
 /**
  * Job page HTML -> fields of its schema.org JobPosting, or null when the page has none:
  * { title, description_text, posted_at, valid_through, employment_type, salary_*, locations, country_hints,
  *   workplace_type, company_name }. Contacts in the description are redacted (cleanDescription).
  */
-export function parseJobPostingLd(html) {
+export function parseJobPostingLd(html, { blank = null } = {}) {
   const jp = ldBlocks(html).find((x) => x && asArray(x['@type']).includes('JobPosting'));
   if (!jp) return null;
+  // `blank`: a platform's filler for an empty field (iCIMS writes "UNAVAILABLE"), read as no value.
+  const ldText = (v) => { const t = ldPlain(v); return t && blank?.test(t) ? null : t; };
   const places = asArray(jp.jobLocation);
   const locations = [];
   const hints = [];
@@ -1035,12 +1182,14 @@ export function parseJobPostingLd(html) {
 }
 
 /**
- * One job page of a JazzHR / Pinpoint board -> parseJobPostingLd() result. Some JazzHR companies publish no
+ * One job page of a JazzHR / Pinpoint / iCIMS board -> parseJobPostingLd() result. Some JazzHR companies publish no
  * JobPosting data (measured 2026-11-16: 30 of 61 pages on 5 boards); their job page still shows the description in
  * its #job-description block, which is then the only field taken. null when neither is there.
+ * iCIMS: the JobPosting data only (26 of 26 archived job pages of 26 portals had it), "UNAVAILABLE" read as empty.
  */
 export function parseJobPage(ats, html) {
-  const ld = parseJobPostingLd(html);
+  const ld = parseJobPostingLd(html, ats === 'icims' ? { blank: /^unavailable$/i } : {});
+  if (ld && ats === 'icims' && icimsFillerDate(ld.posted_at, ld.valid_through)) ld.posted_at = null;
   if (ld || ats !== 'jazzhr') return ld;
   const s = String(html || '');
   const i = s.search(/<div[^>]*\bid=["']job-description["'][^>]*>/i);
@@ -1070,7 +1219,9 @@ export function mergeJobDetail(job, detail) {
     out.description_snippet = snippetOf(detail.description_text);
   }
   if (!out.locations?.length && detail.locations?.length) out.locations = detail.locations;
-  out.country_codes = [...new Set([...(job.country_codes || []), ...countryCodes(out.locations || [], detail.country_hints || [])])].sort();
+  // iCIMS: the list names the country of every place (icims()), so place names are not read again for one.
+  const named = job.ats === 'icims' && job.country_codes?.length;
+  out.country_codes = [...new Set([...(job.country_codes || []), ...countryCodes(named ? [] : out.locations || [], detail.country_hints || [])])].sort();
   if ((!job.workplace_type || job.workplace_type === 'unknown') && detail.workplace_type) {
     out.workplace_type = detail.workplace_type;
     out.remote = remoteFlag(detail.workplace_type);
@@ -1169,6 +1320,22 @@ export function parseBoard(board, response, { fetchedAt = new Date() } = {}) {
       if (job && job.title && job.job_url) jobs.push(job);
     }
     return { company_name: companyName, jobs };
+  }
+  if (ats === 'icims') {
+    // One list page. A page without the portal's own markup is something else (an error page, a challenge page).
+    const html = typeof response === 'string' ? response : null;
+    if (html === null || !/\biCIMS_(?:MainWrapper|JobsTable|ListingsPage|JobSearchTable)\b/.test(html)) throw schemaError(ats, token);
+    const list = icimsListEntries(board, html);
+    // The heading counts pages but no job was understood: the list markup changed.
+    if (!list.entries.length && list.pages) throw schemaError(ats, token);
+    companyName = icimsNameFromPage(html);
+    const jobs = [];
+    for (const e of list.entries) {
+      let job = null;
+      try { job = icims(board, e, companyName); } catch { job = null; }
+      if (job && job.title && job.job_url) jobs.push(job);
+    }
+    return { company_name: companyName, jobs, items: list.entries.length, page: list.page, pages: list.pages };
   }
   if (ats === 'pinpoint') {
     let body = response;

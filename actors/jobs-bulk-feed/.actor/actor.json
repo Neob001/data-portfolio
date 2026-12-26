@@ -127,7 +127,8 @@
               "teamtailor",
               "jazzhr",
               "oracle",
-              "pinpoint"
+              "pinpoint",
+              "icims"
             ],
             "description": "Applicant tracking system (job board platform) the job is hosted on"
           },

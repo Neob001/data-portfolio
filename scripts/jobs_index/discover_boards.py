@@ -68,6 +68,10 @@ HOSTS = [
     # CandidateExperience/<lang>/sites/<site>/... Token: "<pod>.fa.<region>/<site>", site = the site number (CX_1) or the
     # site's own URL name ("jobsearch"), which validate_boards.py resolves to its number.
     ('oracle', '*.oraclecloud.com', 'com,oraclecloud,', 'oracle', None),
+    # iCIMS career portals (owner APPROVE 2026-12-26): https://<portal>-<customer>.icims.com/jobs/... (careers-acme,
+    # jobs-acme, uscareers-acme ...). Token: the host label. Portals for a customer's own employees (internal-acme) and
+    # the vendor's own hosts are left out (icims_token).
+    ('icims', '*.icims.com', 'com,icims,', 'host', None),
 ]
 
 RESERVED = {
@@ -88,6 +92,7 @@ RESERVED = {
     # "pinpoint" is the vendor's own careers tenant (robots.txt: Disallow: /); validate_boards.py would drop it anyway.
     'pinpoint': {'www', 'app', 'api', 'cdn', 'assets', 'static', 'support', 'help', 'status', 'docs', 'blog', 'developers',
                  'developer', 'mail', 'demo', 'staging', 'test', 'sandbox', 'login', 'auth', 'sso', 'pinpoint'},
+    'icims': set(),  # no reserved names: the shape of the label decides (icims_token)
     'workday': {'wday', 'robots.txt', 'favicon.ico', 'refreshfacet', 'sitemap.xml', 'assets', 'static', 'api',
                 'talentcommunity', 'recruiting', 'job', 'jobs.xml', 'login', 'apply', 'cxs'},
 }
@@ -140,7 +145,29 @@ HOST_RX = {
     # "acme.teamtailor.com" -> "acme"; regional "acme.na.teamtailor.com" -> "acme.na"
     'teamtailor': re.compile(r'^([a-z0-9][a-z0-9-]{0,62}(?:\.[a-z]{2})?)\.teamtailor\.com$'),
     'pinpoint': re.compile(r'^([a-z0-9][a-z0-9-]{0,62})\.pinpointhq\.com$'),
+    'icims': re.compile(r'^([a-z0-9][a-z0-9-]{0,62})\.icims\.com$'),
 }
+
+
+# iCIMS: a career portal's host label is "<portal>-<customer>" ("careers-acme", "uscareers-acme", "careers-en-gb-acme").
+# A label without a hyphen is the customer's sign-in host or one of the vendor's own (login, cdn31, community ...).
+ICIMS_TOKEN_RX = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)+$')
+# Portals that are not for the public: a customer's own staff ("internal-acme", "internalcareers-acme",
+# "employees-acme", "intranet-acme", "referral-acme"), new hires ("onboarding-acme") and staffing agencies / vendors
+# ("agency-acme", "vendorrelations-acme"). The last part of the label is the customer's name and is never looked at.
+ICIMS_STAFF_PORTAL_RX = re.compile(r'internal|intranet|employees?$|referrals?\d*$|onboard(?:ing)?\d*$|^agenc|^vendor')
+
+
+def icims_token(label):
+    """Host label of *.icims.com -> board token, or None when it is not a public career portal. The same rule as
+    icimsToken() in actors/ats-jobs-feed/src/core/transform.js (test_validate_icims.py and tests/icims.test.mjs use the
+    same cases)."""
+    tok = (label or '').lower()
+    if len(tok) > 63 or not ICIMS_TOKEN_RX.match(tok):
+        return None
+    if any(ICIMS_STAFF_PORTAL_RX.search(part) for part in tok.split('-')[:-1]):
+        return None
+    return tok
 
 
 def host_token(ats, host):
@@ -148,6 +175,8 @@ def host_token(ats, host):
     if not m:
         return None
     tok = m.group(1)
+    if ats == 'icims':
+        return icims_token(tok)
     return None if tok.split('.')[0] in RESERVED[ats] else tok
 
 

@@ -42,7 +42,12 @@ test('every platform of the core is detected on a real careers page', () => {
     assert.deepEqual(boardsOf(file), want, file);
     for (const b of want) seen.add(b.split(':')[0]);
   }
-  assert.deepEqual([...seen].sort(), [...ATS_LIST].sort(), 'golden pages cover every platform of the core');
+  // iCIMS is in the core (source built 2026-12-26, switched off in the nightly build) but this Actor does not read it
+  // yet: a careers page on iCIMS is still reported as "unsupported: icims" (see the test of unsupportedPlatformOf).
+  const READ_HERE = ATS_LIST.filter((a) => a !== 'icims');
+  assert.deepEqual([...seen].sort(), [...READ_HERE].sort(), 'golden pages cover every platform this Actor reads');
+  assert.equal(boardFromUrl('https://careers-acme.icims.com/jobs/1234/engineer/job'), null);
+  assert.equal(unsupportedPlatformOf('https://careers-acme.icims.com/jobs/search?ss=1'), 'icims');
 });
 
 test('unsupported platform and in-house careers pages: no board', () => {

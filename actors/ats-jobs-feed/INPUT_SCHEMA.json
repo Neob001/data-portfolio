@@ -105,6 +105,7 @@
           "jazzhr",
           "oracle",
           "pinpoint",
+          "icims",
           "himalayas"
         ],
         "enumTitles": [
@@ -119,6 +120,7 @@
           "JazzHR",
           "Oracle Recruiting Cloud",
           "Pinpoint",
+          "iCIMS",
           "Himalayas (no longer included, returns no jobs)"
         ]
       }

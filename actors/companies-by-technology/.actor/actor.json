@@ -91,7 +91,8 @@
               "teamtailor",
               "jazzhr",
               "oracle",
-              "pinpoint"
+              "pinpoint",
+              "icims"
             ],
             "description": "Applicant tracking system (ATS) of that board"
           },

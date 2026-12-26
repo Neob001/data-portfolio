@@ -13,7 +13,7 @@ import { createDeadline } from '../lib/deadline.js';
 import {
   parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseJobDetail, detailUrlFor, DETAIL_ATS, oracleListUrl, oracleParts, isOracleSiteNumber,
   boardHost, robotsPathsFor, personioEnglishUrl, teamtailorPageUrl, ROBOTS_CHECKED_ATS, jobPathsFor, parseJobPage,
-  mergeJobDetail, AGGREGATOR_SOURCES,
+  mergeJobDetail, AGGREGATOR_SOURCES, JOB_PAGE_ATS, jobPageUrlFor, icimsListUrl,
 } from './transform.js';
 import { selectShards, shardsForCompanies, INDEX_FORMAT, defaultApplyUrl, withAggregators } from './index_format.js';
 import { clean, snippetOf, normKey } from './text.js';
@@ -101,6 +101,10 @@ export const TEAMTAILOR = { pageSize: 100, maxJobsPerBoard: 2000, pageReserveMs:
 // posted date, and for JazzHR the description) is one more. Live mode reads up to `liveMaxDetails` job pages
 // per board, one at a time; the index build passes its own cap and a cache of pages read on earlier nights.
 export const HOSTED = { liveMaxDetails: 25, detailReserveMs: 20000, detailTimeoutMs: 30000 };
+// iCIMS: the job list comes in pages (20 jobs each on most portals), one request per page, one at a time. Live mode
+// reads up to 2,000 jobs per portal (the index build sets its own cap); a page that adds no new job ends the paging.
+// No EXTRA_FALLBACK_BOARDS for it: nothing reads an iCIMS portal unless a board of it is asked for.
+export const ICIMS = { maxJobsPerBoard: 2000, pageReserveMs: 20000 };
 
 // robots.txt product token we answer to (our User-Agent below starts with it).
 export const ROBOTS_AGENT = 'factpipe-jobs-feed';
@@ -230,18 +234,20 @@ export async function* streamShardLines(base, rel, { timeoutMs = 120000, stallMs
 }
 
 /**
- * GET a text resource (pages, robots.txt, XML/RSS feeds). opts: { accept, meta, timeoutMs = 15000, retries = 0 }.
+ * GET a text resource (pages, robots.txt, XML/RSS feeds). opts: { accept, meta, timeoutMs = 15000, retries = 0, noRedirect }.
  * 429 / 5xx / network errors are retried with backoff; other HTTP errors throw at once (FetchError with
  * .status). meta: true -> { status, text, contentType } (robots.txt needs the content type), else the text.
+ * noRedirect: a redirect is not followed and counts as an HTTP error with its status (iCIMS: a page that sends us
+ * elsewhere may send us to a sign-in page, which its robots.txt disallows).
  */
-export async function defaultFetchText(url, { accept = null, meta = false, timeoutMs = 15000, retries = 0 } = {}) {
+export async function defaultFetchText(url, { accept = null, meta = false, timeoutMs = 15000, retries = 0, noRedirect = false } = {}) {
   let last;
   for (let a = 0; a <= retries; a += 1) {
     if (a) await new Promise((r) => setTimeout(r, 1000 * 2 ** (a - 1)));
     let res;
     try {
       res = await fetch(url, {
-        headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: noRedirect ? 'manual' : 'follow', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
@@ -494,6 +500,7 @@ const FEED_ACCEPT = {
   teamtailor: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1',
   jazzhr: 'text/html, */*;q=0.1',
   pinpoint: 'application/json, */*;q=0.1',
+  icims: 'text/html, */*;q=0.1',
 };
 
 /** Pinpoint career page -> company name from og:title "Careers at X" or <title> "Jobs at X | ...", else null. */
@@ -521,7 +528,9 @@ export function compactDetail(d, keepDescription, maxChars = 1500) {
  * (knownDetails: Map-like job_id -> detail, read on an earlier night) need no request; at most `maxDetails` pages are
  * read, one after another, and only while `deadline` has time. robots.txt of the host must allow each page's path
  * (checked against the cached file; a host that disallows the board reads no page). A page answering 404/410 means
- * the job closed: it is dropped. -> { jobs, details: Map(job_id -> detail), no_data: [job_id], details_failed, closed, requests }
+ * the job closed: it is dropped. -> { jobs, details: Map(job_id -> detail), no_data: [job_id], details_failed, closed, requests, refused }
+ * iCIMS: redirects are not followed; a page refused with HTTP 403 / 429 ends the reads of this board (`refused`: its
+ * status), and a page that is neither a JobPosting nor a portal page (a challenge page) is not remembered as "no data".
  */
 export async function readJobPages(board, listed, { fetchText = defaultFetchText, robotsCache = ROBOTS_CACHE, robotsAgent = ROBOTS_AGENT,
   maxDetails = HOSTED.liveMaxDetails, knownDetails = null, deadline = null } = {}) {
@@ -530,6 +539,8 @@ export async function readJobPages(board, listed, { fetchText = defaultFetchText
   let closed = 0;
   let detailsFailed = 0;
   let requests = 0;
+  let refused = null;
+  const icims = board.ats === 'icims';
   const jobs = [];
   const missing = listed.some((j) => !knownDetails?.get(j.job_id));
   const verdict = missing && maxDetails > 0 ? await boardRobots(board, { fetchText, cache: robotsCache, agent: robotsAgent }) : { allowed: false };
@@ -538,37 +549,69 @@ export async function readJobPages(board, listed, { fetchText = defaultFetchText
     const known = knownDetails?.get(job.job_id);
     if (known) { jobs.push(mergeJobDetail(job, known)); continue; }
     const paths = robotsFile && jobPathsFor(board, job);
-    if (!paths || !robotsVerdict(robotsFile, robotsAgent, paths).allowed || details.size + detailsFailed >= maxDetails
+    if (!paths || !robotsVerdict(robotsFile, robotsAgent, paths).allowed || details.size + detailsFailed >= maxDetails || refused
       || (deadline && !deadline.hasTimeFor(HOSTED.detailReserveMs))) { jobs.push(job); continue; }
     try {
       requests += 1;
-      const d = parseJobPage(board.ats, bodyOf(await fetchText(job.job_url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs })));
+      const html = bodyOf(await fetchText(jobPageUrlFor(job), { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs, ...(icims ? { noRedirect: true } : {}) }));
+      const d = parseJobPage(board.ats, html);
       if (d) details.set(job.job_id, d);
-      else { detailsFailed += 1; noData.push(job.job_id); }
+      else { detailsFailed += 1; if (!icims || /\biCIMS_/.test(html)) noData.push(job.job_id); }
       jobs.push(mergeJobDetail(job, d));
     } catch (e) {
       if (e?.status === 404 || e?.status === 410) { closed += 1; continue; }
+      if (icims && (e?.status === 403 || e?.status === 429)) refused = e.status;
       detailsFailed += 1;
       jobs.push(job);
     }
   }
-  return { jobs, details, no_data: noData, details_failed: detailsFailed, closed, requests };
+  return { jobs, details, no_data: noData, details_failed: detailsFailed, closed, requests, refused };
 }
 
 /**
- * One JazzHR / Pinpoint board: robots.txt of its host first (never any other request when it does not allow the
- * career page / postings feed and job pages), then the list in one request, then job pages for the JSON-LD details
- * (posted date; JazzHR also description, employment type, salary). A job whose own page robots.txt disallows is
- * dropped; a job page answering 404/410 means the job closed since the list was cached (dropped too).
+ * The further pages of an iCIMS job list, after its first page `first` (parseBoard result): one request per page, one
+ * after another, until the page count of the heading, a page that adds no new job, `maxJobs` or the deadline (then
+ * `truncated`). -> { jobs, requests, truncated, total } (total: page count x page size, the last page may hold fewer).
+ */
+async function readIcimsPages(board, first, { fetchText, opts, maxJobs, deadline }) {
+  let jobs = [...first.jobs];
+  let requests = 0;
+  let truncated = false;
+  const ids = new Set(jobs.map((j) => j.job_id));
+  for (let page = 1; page < (first.pages || 1); page += 1) {
+    if (jobs.length >= maxJobs || (deadline && !deadline.hasTimeFor(ICIMS.pageReserveMs))) { truncated = true; break; }
+    const next = parseBoard(board, bodyOf(await fetchText(icimsListUrl(board, page), opts)));
+    requests += 1;
+    const fresh = next.jobs.filter((j) => !ids.has(j.job_id));
+    for (const j of fresh) { ids.add(j.job_id); jobs.push(j); }
+    if (!fresh.length) break;
+  }
+  if (jobs.length > maxJobs) { jobs = jobs.slice(0, maxJobs); truncated = true; }
+  return { jobs, requests, truncated, total: Math.max(jobs.length, (first.pages || 1) * first.jobs.length) };
+}
+
+/**
+ * One JazzHR / Pinpoint / iCIMS board: robots.txt of its host first (never any other request when it does not allow
+ * the career page / postings feed / job list and job pages), then the list (JazzHR, Pinpoint: one request; iCIMS: one
+ * per page, readIcimsPages), then job pages for the JSON-LD details (posted date; JazzHR and iCIMS also description,
+ * employment type, salary). A job whose own page robots.txt disallows is dropped; a job page answering 404/410 means
+ * the job closed since the list was cached (dropped too). iCIMS requests never follow a redirect.
  * opts.knownDetails: Map(job_id -> detail) read earlier (no request); opts.maxDetails: job pages to read now.
  */
 async function fetchHostedBoard(board, { fetchText, now, skipName, robotsCache = ROBOTS_CACHE, robotsAgent = ROBOTS_AGENT, feedTimeoutMs = 60000,
-  maxDetails = HOSTED.liveMaxDetails, knownDetails = null, deadline = null }) {
+  maxDetails = HOSTED.liveMaxDetails, knownDetails = null, deadline = null, maxJobs = ICIMS.maxJobsPerBoard }) {
   const verdict = await boardRobots(board, { fetchText, cache: robotsCache, agent: robotsAgent });
   if (!verdict.allowed) throw robotsError(board, verdict);
   const url = apiUrlFor(board);
-  const parsed = parseBoard(board, bodyOf(await fetchText(url, { accept: FEED_ACCEPT[board.ats], retries: 2, timeoutMs: feedTimeoutMs })));
+  const listOpts = { accept: FEED_ACCEPT[board.ats], retries: 2, timeoutMs: feedTimeoutMs, ...(board.ats === 'icims' ? { noRedirect: true } : {}) };
+  const parsed = parseBoard(board, bodyOf(await fetchText(url, listOpts)));
   let requests = 1;
+  let paged = null;
+  if (board.ats === 'icims') {
+    paged = await readIcimsPages(board, parsed, { fetchText, opts: listOpts, maxJobs, deadline });
+    parsed.jobs = paged.jobs;
+    requests += paged.requests;
+  }
   const robotsFile = await robotsCache.get(boardHost(board));
   let robotsDropped = 0;
   const listed = parsed.jobs.filter((j) => {
@@ -588,6 +631,7 @@ async function fetchHostedBoard(board, { fetchText, now, skipName, robotsCache =
   const out = jobs.map((j) => ({ ...j, company_name: name || j.company_name, source_url: url, fetched_at: iso }));
   return {
     board, company_name: name, jobs: out, source_url: url, requests, details, no_data: noData, details_failed: detailsFailed, closed, robots_dropped: robotsDropped,
+    ...(paged ? { truncated: paged.truncated, total: paged.total, list_pages: paged.requests + 1 } : {}),
   };
 }
 
@@ -646,7 +690,7 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
   if (board.ats === 'workday') return fetchWorkdayBoard(board, { fetchJson, fetchText, now, skipName, ...wd });
   if (board.ats === 'oracle') return fetchOracleBoard(board, { fetchJson, fetchText, now, skipName, ...wd });
   if (board.ats === 'personio' || board.ats === 'teamtailor') return fetchFeedBoard(board, { fetchText, now, skipName, ...wd });
-  if (board.ats === 'jazzhr' || board.ats === 'pinpoint') return fetchHostedBoard(board, { fetchText, now, skipName, ...wd });
+  if (board.ats === 'jazzhr' || board.ats === 'pinpoint' || board.ats === 'icims') return fetchHostedBoard(board, { fetchText, now, skipName, ...wd });
   const url = apiUrlFor(board);
   const response = await fetchJson(url, { headers: { 'User-Agent': UA }, retries: 2, timeoutMs: board.ats === 'lever' ? 90000 : 45000, minDelayMs: 1000 });
   const parsed = parseBoard(board, response);
@@ -666,8 +710,10 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
 // Personio / Teamtailor: one subdomain per company, all on one platform: 250 ms between request starts.
 // JazzHR / Pinpoint: one subdomain per company on one platform, career pages and job pages are HTML: 500 ms.
 // Oracle: one pod per customer: 250 ms between request starts over all pods.
+// iCIMS: one host per portal on one platform, list pages and job pages are HTML: 500 ms over all portals.
 export const HOST_GAP_MS = {
   greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 250,
+  icims: 500,
 };
 
 export function hostPacer(gaps = HOST_GAP_MS) {
@@ -874,7 +920,7 @@ export async function runFeed(opts, deps) {
     ]);
   };
 
-  // ---- JazzHR: the career page lists no descriptions; each delivered job without one gets its job page
+  // ---- JazzHR, iCIMS: the job list has no descriptions; each delivered job without one gets its job page
   // (schema.org JobPosting). -> parseJobPostingLd() result | 'closed' (HTTP 404/410) | null
   const pageCache = new Map();
   function liveJobPage(job) {
@@ -887,7 +933,7 @@ export async function runFeed(opts, deps) {
         if (!jobOk) { summary.description_jobs_failed += 1; log(`Job page for ${job.job_id} skipped: robots.txt`); return null; }
         if (!deadline.hasTimeFor(20000)) { summary.description_jobs_failed += 1; return null; }
         try {
-          const d = parseJobPage(job.ats, await rawFetchTextPaced(job.job_url));
+          const d = parseJobPage(job.ats, await rawFetchTextPaced(jobPageUrlFor(job), job.ats === 'icims'));
           if (d) summary.description_jobs_fetched += 1; else summary.description_jobs_failed += 1;
           return d;
         } catch (e) {
@@ -900,8 +946,8 @@ export async function runFeed(opts, deps) {
     }
     return pageCache.get(job.job_id);
   }
-  const rawFetchTextPaced = async (url) => bodyOf(await fetchText(url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs }));
-  const needsJobPage = (job) => job.ats === 'jazzhr' && opts.includeDescription && !job.description_text;
+  const rawFetchTextPaced = async (url, noRedirect = false) => bodyOf(await fetchText(url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs, ...(noRedirect ? { noRedirect } : {}) }));
+  const needsJobPage = (job) => JOB_PAGE_ATS.includes(job.ats) && opts.includeDescription && !job.description_text;
   // ---- Aggregator sources: no employer board to re-read. Their descriptions are in the index, in blocks next to the
   // shards (manifest.agg[source].desc[job.d]); a batch reads each block it needs once and keeps only its own jobs.
   const AGG = new Set(AGGREGATOR_SOURCES);
@@ -936,7 +982,7 @@ export async function runFeed(opts, deps) {
     return found;
   }
   // Index records need their board re-read for descriptions; live-mode records already carry them.
-  const needsBoard = (job) => opts.includeDescription && job._board && !DETAIL_ATS.includes(job.ats) && job.ats !== 'jazzhr' && !AGG.has(job.ats);
+  const needsBoard = (job) => opts.includeDescription && job._board && !DETAIL_ATS.includes(job.ats) && !JOB_PAGE_ATS.includes(job.ats) && !AGG.has(job.ats);
 
   /**
    * Deliver matches in the given order, fetching descriptions only for jobs about to be delivered

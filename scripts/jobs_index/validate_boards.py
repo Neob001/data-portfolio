@@ -38,7 +38,8 @@ CANDIDATES = os.path.join(HERE, 'candidates.json')
 WORKDAY_CANDIDATES = os.path.join(HERE, 'workday_candidates.json')
 COMMITTED_CANDIDATES = [WORKDAY_CANDIDATES, os.path.join(HERE, 'personio_candidates.json'),
                         os.path.join(HERE, 'teamtailor_candidates.json'), os.path.join(HERE, 'jazzhr_candidates.json'),
-                        os.path.join(HERE, 'pinpoint_candidates.json'), os.path.join(HERE, 'oracle_candidates.json')]
+                        os.path.join(HERE, 'pinpoint_candidates.json'), os.path.join(HERE, 'oracle_candidates.json'),
+                        os.path.join(HERE, 'icims_candidates.json')]  # iCIMS: only looked at with --icims (GATED)
 BOARDS = os.path.join(HERE, 'boards.json')
 CHECKPOINT = os.path.join(HERE, 'state', 'validate.jsonl')
 BANS = os.path.join(HERE, 'state', 'bans.json')  # {ats: unix time until which we must not call it}
@@ -82,8 +83,18 @@ POLICY = {
     # Oracle Recruiting Cloud career sites: 6 customer pods in parallel, one site at a time per pod, one request start per
     # 250 ms over all pods, robots.txt of the pod first.
     'oracle': (6, 0.25),
+    # iCIMS career portals (HTML, <portal>-<customer>.icims.com): one host per portal, robots.txt of that host first,
+    # then one list page; 4 portals in parallel, one request start per 500 ms over the whole platform (every portal is
+    # served by the same systems). Never without --icims (GATED).
+    'icims': (4, 0.5),
 }
-ROBOTS_CHECKED = ('workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle')
+ROBOTS_CHECKED = ('workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle', 'icims')
+# Platforms that are built but switched off: none of their candidates or boards is checked (no request to any of their
+# hosts) unless the flag is passed. The nightly workflow passes none of them.
+GATED = {'icims': 'icims'}  # ats -> name of the command-line flag (--icims)
+# iCIMS: this many portals in a row refused (HTTP 403 / 429, on robots.txt or the list) end the platform's queue for
+# this run. A refusal is recorded and never worked around; many in a row are a decision about us, not about a portal.
+ICIMS_STOP_AFTER = 10
 ROBOTS_AGENT = 'factpipe-jobs-index'
 
 
@@ -108,6 +119,7 @@ class Pacer:
         self.base, self.cooldown = interval, cooldown
         self.pause_until, self.in_row, self.ok_streak, self.stopped = 0.0, 0, 0, False
         self.refusals, self.pauses = 0, 0
+        self.refused_in_row = 0  # iCIMS: portals in a row answered with HTTP 403 / 429 (icims_refusal)
         self.ends_at = time.time() + budget_s if budget_s else 0
 
     def wait(self):
@@ -171,8 +183,22 @@ def _refused(pacer, code, retry_after):
     return not pacer.over()
 
 
-def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=None):
-    """-> (status, body) ; status 0 on network failure after retries. body (dict) -> JSON POST."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # urllib then raises HTTPError with the 3xx status
+
+
+_NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
+
+
+def open_no_redirect(req, timeout=None):
+    """urlopen() that never follows a redirect (iCIMS: a redirect may lead to a sign-in page robots.txt disallows)."""
+    return _NO_REDIRECT.open(req, timeout=timeout)
+
+
+def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=None, no_redirect=False):
+    """-> (status, body) ; status 0 on network failure after retries. body (dict) -> JSON POST.
+    no_redirect: a 3xx answer is returned as its status, the Location is never requested."""
     delay = 2
     attempt = -1
     while attempt < retries:
@@ -185,7 +211,7 @@ def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=Non
             headers['Content-Type'] = 'application/json'
         req = urllib.request.Request(url, data=data, headers=headers, method='POST' if data else 'GET')
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with (open_no_redirect if no_redirect else urllib.request.urlopen)(req, timeout=timeout) as r:
                 body = r.read()
                 _answered(pacer, r.status)
                 return r.status, (json.loads(body) if want_json else body.decode('utf-8', 'replace'))
@@ -242,6 +268,8 @@ def board_host(ats, token):
         return f'{t}.pinpointhq.com'
     if ats == 'oracle':
         return f'{t.split("/")[0]}.oraclecloud.com'
+    if ats == 'icims':
+        return f'{t}.icims.com'
     return None
 
 
@@ -261,10 +289,14 @@ def robots_paths(ats, token):
     if ats == 'oracle':
         rest = '/hcmRestApi/resources/latest/recruitingCEJobRequisition'
         return [f'{rest}s', f'{rest}Details', '/hcmUI/CandidateExperience/']
+    if ats == 'icims':
+        return ['/jobs/search?pr=0&in_iframe=1', '/jobs/']
     return []
 
 
 def api_url(ats, token, region=None):
+    if ats == 'icims':
+        return f'https://{board_host(ats, token)}/jobs/search?pr=0&in_iframe=1'
     if ats == 'jazzhr':
         return f'https://{board_host(ats, token)}/apply'
     if ats == 'pinpoint':
@@ -495,6 +527,69 @@ def jazzhr_count_and_name(body):
     return n, (None if not name or re.fullmatch(r'(?i)jazzhr|career page', name) else name)
 
 
+ICIMS_PAGE_RX = re.compile(r'\biCIMS_(?:MainWrapper|JobsTable|ListingsPage|JobSearchTable)\b')
+ICIMS_CARD_RX = re.compile(r'<li[^>]*\bclass=["\'][^"\']*\biCIMS_JobCardItem\b[^"\']*["\'][^>]*>', re.I)
+ICIMS_JOB_RX = re.compile(r'<a\s+[^>]*href=["\'](?:https?://([^/"\'?#]+))?(/jobs/(\d{1,12})/(?:[^/"\'?#]+/)?job)(?:[?#][^"\']*)?["\']', re.I)
+ICIMS_PAGES_RX = re.compile(r'Search Results\s*Page\s+(\d+)\s+of\s+(\d+)', re.I)
+
+
+def icims_count_and_name(body, host=None):
+    """First list page of an iCIMS portal -> (open jobs, company name); (None, None) if it is not a portal's list page.
+    The same markup as icimsListEntries() / icimsNameFromPage() in actors/ats-jobs-feed/src/core/transform.js. With
+    several pages the count is the least the portal can have: every page but the last is as full as the first."""
+    if not isinstance(body, str) or not ICIMS_PAGE_RX.search(body):
+        return None, None
+    ids = set()
+    for card in ICIMS_CARD_RX.split(body)[1:]:
+        m = ICIMS_JOB_RX.search(card)
+        if m and (not m.group(1) or not host or m.group(1).lower() == host):
+            ids.add(m.group(3))
+    pages = ICIMS_PAGES_RX.search(body)
+    pages = int(pages.group(2)) if pages else None
+    if not ids and pages:
+        return None, None  # the heading counts pages but no job was understood: the markup changed
+    n = len(ids) if not pages or pages <= 1 else len(ids) * (pages - 1) + 1
+    m = re.search(r'<title[^>]*>([^<]{1,300})</title>', body, re.I)
+    t = re.sub(r'\s+', ' ', html.unescape(m.group(1))).strip() if m else ''
+    nm = re.search(r'(?i)\bJob Listings at\s+(.{1,200})$', t)
+    name = nm.group(1).strip() if nm else None
+    return n, (None if not name or re.fullmatch(r'(?i)icims|unavailable', name) else name)
+
+
+def icims_refusal(pacer, refused):
+    """Counts portals refused in a row (HTTP 403 / 429); at ICIMS_STOP_AFTER the platform's queue ends for this run."""
+    with pacer.lock:
+        pacer.refused_in_row = pacer.refused_in_row + 1 if refused else 0
+        stop = pacer.refused_in_row >= ICIMS_STOP_AFTER and not pacer.stopped
+        if stop:
+            pacer.stopped = True
+    if stop:
+        log(f'icims: {ICIMS_STOP_AFTER} portals in a row refused (HTTP 403 / 429): no further iCIMS portal in this run')
+
+
+def check_icims(rec, pacer):
+    """One portal, after its robots.txt allowed it: its first list page, no redirect followed."""
+    token = rec['token']
+    status, body = get(api_url('icims', token), pacer, retries=1, timeout=60, want_json=False, accept='text/html, */*;q=0.1',
+                       no_redirect=True)
+    rec['status'] = status
+    icims_refusal(pacer, status in (403, 429))
+    if 300 <= status < 400:
+        # The list sends us elsewhere (a sign-in page, another site): not a public portal list. Definitive, not followed.
+        rec.update({'status': 'not_feed', 'reason': f'list redirects (HTTP {status}), not followed'})
+        return rec
+    if status != 200:
+        return rec
+    n, name = icims_count_and_name(body, board_host('icims', token))
+    if n is None:
+        rec['status'] = 'not_feed'  # answered, but not an iCIMS list page (definitive)
+        return rec
+    rec['jobs'] = n
+    rec['name'] = name or token
+    rec['name_src'] = 'page' if name else 'token'
+    return rec
+
+
 def pinpoint_name(page):
     """Pinpoint career page -> company name from og:title "Careers at X" or <title> "Jobs at X | ..."
     (pinpointNameFromPage() in core/feed.js)."""
@@ -643,6 +738,8 @@ def check(ats, token, region, pacers, prev=None):
         # Before any other call to the board's host: its robots.txt must allow the paths we read.
         r_status, r_text, r_type = host_robots(board_host(ats, token), pacers[ats])
         allowed, reason = robots_verdict(r_status, r_text, r_type, robots_paths(ats, token))
+        if ats == 'icims' and r_status in (403, 429):
+            icims_refusal(pacers[ats], True)
         if not allowed:
             if robots_transient(r_status):
                 # 429 / 5xx / unreachable: "try later", not "keep out". Still never called (R1), but not a refusal.
@@ -652,6 +749,8 @@ def check(ats, token, region, pacers, prev=None):
             return rec
     if ats == 'oracle':
         return check_oracle(rec, pacers[ats])
+    if ats == 'icims':
+        return check_icims(rec, pacers[ats])
     if ats in ('jazzhr', 'pinpoint'):
         if ats == 'jazzhr':
             status, body = get(api_url(ats, token), pacers[ats], retries=2, timeout=90, want_json=False, accept='text/html')
@@ -763,8 +862,12 @@ def main():
     ap.add_argument('--max-new', type=int, default=0,
                     help='per ATS, check at most N never-checked candidates this run (0 = all); the rest wait for '
                          'the next run. Lets the nightly workflow work through workday_candidates.json incrementally.')
+    ap.add_argument('--icims', action='store_true',
+                    help='also check iCIMS career portals (icims_candidates.json and the iCIMS boards in boards.json). '
+                         'Without this flag no iCIMS host is contacted, even with --ats icims or --tokens.')
     args = ap.parse_args()
     only = {a for a in args.ats.split(',') if a}
+    gated_off = {ats for ats, flag in GATED.items() if not getattr(args, flag)}
     os.makedirs(os.path.dirname(CHECKPOINT), exist_ok=True)
 
     todo = {}
@@ -806,7 +909,11 @@ def main():
         log(f'{ats}: skipped, rate-limit ban until {time.strftime("%Y-%m-%d %H:%M", time.gmtime(until))} UTC')
     per_ats = {}
     new_count = {}
+    gated = {}
     for (ats, low, region), tok in sorted(todo.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
+        if ats in gated_off:
+            gated[ats] = gated.get(ats, 0) + 1
+            continue  # switched off: never checked, whatever --ats or --tokens say
         if (only and ats not in only) or ats in bans:
             continue
         if args.tokens and low not in {t.lower() for t in args.tokens.split(',')}:
@@ -832,6 +939,8 @@ def main():
             if new_count[ats] > args.max_new:
                 continue
         per_ats.setdefault(ats, []).append((tok, region))
+    if gated:
+        log('switched off, not checked (no request to their hosts):', {a: f'{n} candidates and boards, needs --{GATED[a]}' for a, n in gated.items()})
     deferred = {a: n - args.max_new for a, n in new_count.items() if args.max_new and n > args.max_new}
     if deferred:
         log('never-checked candidates left for later runs (--max-new):', deferred)
@@ -855,6 +964,8 @@ def main():
     left_budget = {}
     with open(CHECKPOINT, 'a') as ck:
         def run(ats, tok, region):
+            if ats in gated_off:
+                return  # switched off (GATED): second lock behind the selection above
             if pacers[ats].blocked:
                 return  # host asked us to back off for a long time; leave the rest for the next run
             if sweep_ends_at and time.time() >= sweep_ends_at:
