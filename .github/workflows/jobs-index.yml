@@ -67,9 +67,12 @@ jobs:
       # Never-checked candidates (workday/personio/teamtailor/jazzhr/pinpoint_candidates.json + new discoveries) are capped at
       # 1,500 per ATS per night (~25 min for Workday at 4 requests/s; Personio/Teamtailor ~1.2 s per board and pool, so ~30 min),
       # all in parallel with the other ATSs. robots.txt of each career-site host is read first (Accept: text/plain).
+      # --budget-min 120: after two hours no further board is started; the rest keep their last result and come first the
+      # next night. On 2026-12-24 the weekly batch that had taken 99 min (12-10) and 169 min (12-17) ran into the
+      # 180-minute step limit, and that night had no index. The step limit stays as the last line of defence.
       - name: Refresh board validation
         timeout-minutes: 180
-        run: python3 validate_boards.py --max-age-hours 150 --max-new 1500
+        run: python3 validate_boards.py --max-age-hours 150 --max-new 1500 --budget-min 120
 
       # Workday since 2026-11-16 answers robots.txt with HTTP 429 to cloud IPs (GitHub runners, Apify), 200 to the owner's
       # Mac. scripts/jobs_index/workday_local.sh reads every Workday site there (same code + robots.txt rule + pacing) and
