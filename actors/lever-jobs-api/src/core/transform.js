@@ -56,6 +56,20 @@ const RESERVED_FIRST_SEGMENT = new Set(['embed', 'v1', 'j', 'api', 'jobs', 'stat
  * and explicit "ats:token" strings such as "greenhouse:gitlab" or "lever:eu:acme".
  */
 export function parseBoardRef(ref) {
+  const b = boardRefOf(ref);
+  return b && SWITCHED_OFF_ATS.has(b.ats) ? null : b;
+}
+
+/**
+ * Platforms that are built but switched off for live reads: parseBoardRef() accepts no board of theirs, so no Actor
+ * reads one from a user's input (an iCIMS address in `companyUrls` is "not a supported board", as before the source
+ * was built). The nightly index build has its own switch (build_index.mjs --icims). To switch a platform on: take it
+ * out of this set, run scripts/sync_jobs_core.py and rebuild the Actors.
+ */
+export const SWITCHED_OFF_ATS = new Set(['icims']);
+
+/** parseBoardRef() without the SWITCHED_OFF_ATS check. */
+export function boardRefOf(ref) {
   const s = String(ref ?? '').trim();
   if (!s) return null;
   const explicit = s.match(/^(greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint|icims):(?:(eu):)?([^\s/?#]+)$/i);

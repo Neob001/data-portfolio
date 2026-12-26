@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  parseBoardRef, parseBoard, apiUrlFor, boardUrlFor, boardHost, robotsPathsFor, jobPathsFor, jobPageUrlFor, atsOfUrl, ATS_LIST,
+  parseBoardRef, boardRefOf, SWITCHED_OFF_ATS, parseBoard, apiUrlFor, boardUrlFor, boardHost, robotsPathsFor, jobPathsFor, jobPageUrlFor, atsOfUrl, ATS_LIST,
   ROBOTS_CHECKED_ATS, JOB_PAGE_ATS, DETAIL_ATS, parseJobPage, mergeJobDetail, icimsToken, icimsListUrl, icimsListEntries, icimsNameFromPage,
   icimsPlaces, icimsFillerDate,
 } from '../src/core/transform.js';
@@ -17,6 +17,10 @@ import { fetchBoard, runFeed, toOutput, EXTRA_FALLBACK_BOARDS, HOST_GAP_MS, ICIM
 import { normalizeInput } from '../src/core/filters.js';
 import { IndexWriter } from '../src/core/index_writer.js';
 import { load, sink, assertMatchesSchema } from './helpers.mjs';
+
+// As shipped, no Actor accepts an iCIMS board from a user's input (first test). The other tests switch it on.
+const SHIPPED_OFF = SWITCHED_OFF_ATS.has('icims');
+SWITCHED_OFF_ATS.delete('icims');
 
 const G = load('icims_portals.json');
 const HH = { ats: 'icims', token: G.hhsys.token };
@@ -53,6 +57,27 @@ function net(extra = {}) {
   return { fetchText, fetchJson, calls, opts };
 }
 const ids = (jobs) => jobs.map((j) => j.job_id.split(':')[2]);
+
+test('switched off as shipped: an iCIMS address in the input is not a board, and no request is made', async () => {
+  assert.equal(SHIPPED_OFF, true, 'core/transform.js ships with icims in SWITCHED_OFF_ATS');
+  SWITCHED_OFF_ATS.add('icims');
+  try {
+    for (const ref of ['https://careers-hcisystems.icims.com/jobs/search?ss=1', 'careers-hcisystems.icims.com', 'icims:careers-hcisystems']) {
+      assert.equal(parseBoardRef(ref), null, ref);
+      assert.deepEqual(boardRefOf(ref), HC, ref);
+    }
+    assert.deepEqual(parseBoardRef('https://boards.greenhouse.io/acme'), { ats: 'greenhouse', token: 'acme' }, 'other platforms as before');
+    const o = normalizeInput({ companyUrls: ['https://careers-hcisystems.icims.com/jobs/search?ss=1'] });
+    assert.deepEqual([o.mode, o.boards, o.badRefs], ['live', [], ['https://careers-hcisystems.icims.com/jobs/search?ss=1']]);
+    const n = net();
+    const out = sink();
+    await assert.rejects(runFeed(o, { ...out, fetchJson: n.fetchJson, fetchText: n.fetchText, now: () => NOW, hostGaps: {}, robotsCache: new Map() }),
+      /No supported job-board URL in input/, 'the answer every unsupported address gets');
+    assert.deepEqual([n.calls, out.rows.length, out.charges], [[], 0, 0]);
+  } finally {
+    SWITCHED_OFF_ATS.delete('icims');
+  }
+});
 
 test('board refs: career portals only (no sign-in hosts, no staff portals); hosts, endpoints, robots paths', () => {
   const cases = {
