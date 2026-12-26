@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { OUTPUT_FIELDS, normalizeBulkInput, EVENT } from '../src/bulk.js';
-import { ATS_LIST, AGGREGATOR_SOURCES } from '../src/core/transform.js';
+import { ATS_LIST, AGGREGATOR_SOURCES, SWITCHED_OFF_ATS } from '../src/core/transform.js';
 import { SENIORITY_LEVELS } from '../src/core/enrich.js';
 
 const SLUG = 'jobs-bulk-feed';
@@ -58,7 +58,7 @@ test('input schema: prefill, defaults and enums match the code', () => {
   assert.equal(p.maxResults.default, 100000);
   assert.equal(p.maxResults.maximum, 2000000);
   assert.equal(p.sinceLastRun.default, true);
-  assert.deepEqual(p.ats.items.enum, ATS_LIST);
+  assert.deepEqual(p.ats.items.enum, ATS_LIST.filter((a) => !SWITCHED_OFF_ATS.has(a))); // switched off = not offered in the form
   assert.deepEqual(p.seniority.items.enum, SENIORITY_LEVELS);
   assert.deepEqual(p.fields.items.enum, OUTPUT_FIELDS);
   assert.deepEqual(p.remote.enum, ['any', 'remote_only', 'onsite_only']);

@@ -8,7 +8,7 @@ import { gunzipSync, brotliDecompressSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { runFeed, fetchBoard, streamShardLines } from '../src/core/feed.js';
 import { normalizeInput } from '../src/core/filters.js';
-import { himalayasJob, AGGREGATOR_SOURCES, ATS_LIST, HIMALAYAS_API, apiUrlFor, companyTitleKey } from '../src/core/transform.js';
+import { himalayasJob, AGGREGATOR_SOURCES, ATS_LIST, SWITCHED_OFF_ATS, HIMALAYAS_API, apiUrlFor, companyTitleKey } from '../src/core/transform.js';
 import { IndexWriter } from '../src/core/index_writer.js';
 import { withAggregators, selectShards } from '../src/core/index_format.js';
 import { fakeNetwork, sink, FIXTURE_BOARDS, load } from './helpers.mjs';
@@ -201,7 +201,8 @@ test('Jobs Feed no longer opts in (owner 2026-12-16); a saved input with ats "hi
   const read = (p) => readFile(new URL(`../${p}`, import.meta.url), 'utf8');
   assert.doesNotMatch(await read('src/main.js'), /aggregators:/);
   const input = JSON.parse(await read('INPUT_SCHEMA.json')).properties.ats.items;
-  assert.deepEqual(input.enum, [...ATS_LIST, ...AGGREGATOR_SOURCES]);
+  // a platform that is switched off (SWITCHED_OFF_ATS) is not offered in the input form until it is switched on
+  assert.deepEqual(input.enum, [...ATS_LIST.filter((a) => !SWITCHED_OFF_ATS.has(a)), ...AGGREGATOR_SOURCES]);
   assert.equal(input.enumTitles.length, input.enum.length);
   assert.match(input.enumTitles.at(-1), /no longer included/);
   assert.doesNotMatch(await read('README.md'), /\| Himalayas \|/);
