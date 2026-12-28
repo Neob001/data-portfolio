@@ -92,7 +92,7 @@ export const WORKDAY = {
 // ten requests). Pods answer slowly (1-13 s for a full page), so one request at a time per site, newest jobs first.
 export const ORACLE = {
   pageSize: 200, maxJobsPerBoard: 2000, liveBoardBudgetMs: 150000, pageReserveMs: 60000,
-  detailHosts: 6, // pods read in parallel for descriptions, at most WORKDAY.detailConcurrency calls in flight per pod
+  detailHosts: 12, // description calls in flight over all pods, at most WORKDAY.detailConcurrency of them per pod
 };
 // Teamtailor /jobs.rss pages: 100 items each, next ones at ?offset=N. Live mode reads up to 2,000 jobs per site
 // (the index build sets its own cap); a page that adds no new job ends the paging (offset ignored).
@@ -236,7 +236,7 @@ export async function* streamShardLines(base, rel, { timeoutMs = 120000, stallMs
 // run ends by itself instead of being killed (status TIMED-OUT, no summary): no description fetch starts with less
 // than `fetchReserveMs` left, fetches still under way are left behind at `stopReserveMs`, and the rows whose
 // descriptions arrived are delivered. Only complete rows are delivered and charged; stop_reason 'run_timeout'.
-export const DELIVERY = { chunkRows: 100, descriptionBatch: 200, fetchReserveMs: 25000, stopReserveMs: 12000, exitReserveMs: 5000, cacheBoards: 1500, cacheJobs: 6000 };
+export const DELIVERY = { chunkRows: 100, descriptionBatch: 200, fetchReserveMs: 25000, stopReserveMs: 12000, exitReserveMs: 5000, cacheBoards: 1500, cacheJobs: 6000, refusedHostMs: 15000 };
 /** Status message of a run that ended by itself because its timeout was near (stop_reason 'run_timeout'). */
 export function runTimeoutMessage(rows, maxResults) {
   return `${rows} of up to ${maxResults} jobs delivered: the run reached its timeout. Only delivered jobs are charged. `
@@ -681,21 +681,40 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
 // flight per site (its pages are read one after another): career-site JSON is not a documented API.
 // Personio / Teamtailor: one subdomain per company, all on one platform: 250 ms between request starts.
 // JazzHR / Pinpoint: one subdomain per company on one platform, career pages and job pages are HTML: 500 ms.
-// Oracle: one pod per customer: 250 ms between request starts over all pods.
+// Oracle: every customer has its own pod (host). Measured 2026-12-28: a pod answers a job detail in about 0.3 s, and
+// the one gap of 250 ms over ALL pods was the whole delivery time of runs with many Oracle jobs (208 requests = 52 s,
+// 209 s of queueing). So the gap is now per pod: 250 ms between request starts on ONE pod (what a single pod could
+// already get before, never more), 100 ms over all pods. After any HTTP 429 / 403 from an Oracle pod the run goes back
+// to 250 ms over all pods for the rest of the run (hostPacer().slowDown).
 export const HOST_GAP_MS = {
-  greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 250,
+  greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 100,
 };
+/** Gap between request starts on one host of a platform whose customers each have their own host. */
+export const PER_HOST_GAP_MS = { oracle: 250 };
+/** Platform-wide gap a platform falls back to for the rest of a run once one of its hosts refuses (HTTP 429 / 403). */
+export const REFUSED_GAP_MS = { oracle: 250 };
 
-export function hostPacer(gaps = HOST_GAP_MS) {
+/**
+ * pace(ats, host?) resolves when a request to that platform may start: `gaps[ats]` apart over the whole platform and,
+ * where `perHost[ats]` is set, that far apart on the same host (no host given: all such calls count as one host).
+ * The platform-wide slots are given out in the order asked; a request that also waits for its host starts later
+ * without holding the others back.
+ * pace.slowDown(ats): the platform's gap becomes REFUSED_GAP_MS[ats] (never smaller than it was) from now on.
+ */
+export function hostPacer(gaps = HOST_GAP_MS, perHost = PER_HOST_GAP_MS) {
   const next = {};
-  return async (ats) => {
-    const gap = gaps[ats] || 0;
-    if (!gap) return;
+  const own = { ...gaps };
+  const slot = (key, gap, now) => { const at = Math.max(now, next[key] || 0); next[key] = at + gap; return at; };
+  const pace = async (ats, host = null) => {
     const now = Date.now();
-    const wait = Math.max(0, (next[ats] || 0) - now);
-    next[ats] = Math.max(now, next[ats] || 0) + gap;
-    if (wait) await new Promise((r) => setTimeout(r, wait));
+    let at = now;
+    if (own[ats]) at = slot(ats, own[ats], now);
+    // A caller that names no host is paced as if all its requests went to one host (the pace before 2026-12-28).
+    if (perHost[ats] && own[ats]) at = Math.max(at, slot(`${ats} ${host || '?'}`, perHost[ats], now));
+    if (at > now) await new Promise((r) => setTimeout(r, at - now));
   };
+  pace.slowDown = (ats) => { if (REFUSED_GAP_MS[ats] && own[ats]) own[ats] = Math.max(own[ats], REFUSED_GAP_MS[ats]); };
+  return pace;
 }
 
 export async function mapLimit(items, limit, fn) {
@@ -787,23 +806,58 @@ export async function runFeed(opts, deps) {
   const deadline = deps.deadline || createDeadline();
   const rawFetchText = deps.fetchText || defaultFetchText;
   // Pages, robots.txt and feeds are paced per ATS like the JSON calls.
-  const fetchText = async (url, o) => { await pace(atsOfUrl(url)); return rawFetchText(url, o); };
+  const hostOf = (url) => { try { return new URL(url).host; } catch { return null; } };
+  // Where the time of the run's own requests to job sites goes, per platform (summary.fetch_timing): how many
+  // requests, how long they waited for the platform's pacing gap (wait_ms), how long the answers took (net_ms, summed
+  // over requests that may overlap) and the span from the first request to the last answer (wall_ms).
+  const timing = {};
+  let batchLast = {}; // platform -> when its last answer of the current delivery batch came
+  async function timed(url, call) {
+    const ats = atsOfUrl(url) || 'other';
+    const t0 = Date.now();
+    const s = timing[ats] || (timing[ats] = { requests: 0, failed: 0, wait_ms: 0, net_ms: 0, first: t0, last: t0 });
+    s.requests += 1;
+    await pace(atsOfUrl(url), hostOf(url));
+    const t1 = Date.now();
+    s.wait_ms += t1 - t0;
+    try {
+      return await call();
+    } catch (e) {
+      if (e?.status !== 404 && e?.status !== 410) s.failed += 1; // 404 / 410 are answers: no robots.txt, job closed
+      // A platform that refuses is asked more slowly for the rest of the run (never faster).
+      if ((e?.status === 429 || e?.status === 403) && pace.slowDown && REFUSED_GAP_MS[ats]) {
+        if (!s.slowed) log(`${ats}: HTTP ${e.status}, back to ${REFUSED_GAP_MS[ats]} ms between requests for the rest of the run`);
+        s.slowed = true;
+        pace.slowDown(ats);
+      }
+      throw e;
+    } finally {
+      const t2 = Date.now();
+      s.net_ms += t2 - t1;
+      s.last = Math.max(s.last, t2);
+      batchLast[ats] = t2;
+    }
+  }
+  const fetchText = (url, o) => timed(url, () => rawFetchText(url, o));
   const robotsCache = deps.robotsCache || undefined;
   const summary = {
     mode: opts.mode, rows: 0, charged_events: 0, matched: 0, skipped_seen: 0, skipped_closed: 0, stop_reason: 'exhausted',
     ranking: ranked ? 'relevance' : 'newest',
     boards_requested: 0, boards_ok: 0, boards_failed: 0, boards_truncated: 0, failed_boards: [], shards_total: 0, shards_read: 0, shards_failed: 0,
     ranking_passes: 0, index_scan_ms: 0, delivery_ms: 0, description_boards_fetched: 0, description_boards_failed: 0, descriptions_unavailable: 0,
-    description_jobs_fetched: 0, description_jobs_failed: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
+    description_jobs_fetched: 0, description_jobs_failed: 0, description_jobs_not_asked: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
     index_built_at: null, index_jobs: null, used_fallback: false, fallback_reason: null, bad_refs: opts.badRefs || [],
+    delivery_batches: [],
+    get fetch_timing() {
+      return Object.fromEntries(Object.entries(timing).map(([ats, s]) => [ats, {
+        requests: s.requests, failed: s.failed, wait_ms: s.wait_ms, net_ms: s.net_ms, wall_ms: s.last - s.first, ...(s.slowed ? { slowed: true } : {}),
+      }]));
+    },
   };
   const delivered = new Set();
   const perCompany = new Map();
   let stopped = false;
-  const pacedFetchJson = (fj) => async (url, o) => {
-    await pace(atsOfUrl(url));
-    return (fj || libFetchJson)(url, o);
-  };
+  const pacedFetchJson = (fj) => (url, o) => timed(url, () => (fj || libFetchJson)(url, o));
   const paced = pacedFetchJson(deps.fetchJson);
 
   /** Incremental check for a job that passed the filters; stamps its relevance. Counts into `c`. */
@@ -858,6 +912,12 @@ export async function runFeed(opts, deps) {
   const settled = new WeakSet();
   const track = (p) => { const done = () => settled.add(p); p.then(done, done); return p; };
   const noTime = () => !deadline.hasTimeFor(DELIVERY.fetchReserveMs);
+  // A site that just refused (robots.txt or a job answered HTTP 429 / 403, or robots.txt was unreachable) is not asked
+  // again for DELIVERY.refusedHostMs: its other jobs of the batch are delivered without description at once. Before,
+  // every one of them asked the refusing site again (and once more as a retry).
+  const refusedAt = new Map(); // host -> ms
+  const refusedNow = (host) => Date.now() - (refusedAt.get(host) ?? -Infinity) < DELIVERY.refusedHostMs;
+  const isRefusal = (e) => e?.status === 429 || e?.status === 403;
 
   // ---- on-demand descriptions: one live API call per board returns all its jobs; cached per run.
   const boardCache = new Map(); // boardKey -> Promise<Map(job_id -> description_text) | null>
@@ -881,8 +941,15 @@ export async function runFeed(opts, deps) {
       if (noTime()) return Promise.resolve(NO_TIME);
       detailCache.set(job.job_id, track((async () => {
         const board = job._board || { ats: job.ats, token: job.company_board };
+        const host = boardHost(board);
+        if (refusedNow(host)) { summary.description_jobs_failed += 1; summary.description_jobs_not_asked += 1; return null; }
         const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
-        if (!verdict.allowed) { summary.description_jobs_failed += 1; log(`Description for ${job.job_id} skipped: ${verdict.reason}`); return null; }
+        if (!verdict.allowed) {
+          if (verdict.transient) refusedAt.set(host, Date.now());
+          summary.description_jobs_failed += 1;
+          log(`Description for ${job.job_id} skipped: ${verdict.reason}`);
+          return null;
+        }
         const url = detailUrlFor(board, job.job_url);
         if (!url) { summary.description_jobs_failed += 1; return null; }
         if (noTime()) return NO_TIME;
@@ -894,6 +961,7 @@ export async function runFeed(opts, deps) {
           return d;
         } catch (e) {
           if (e.status === 404 || e.status === 410) return 'closed';
+          if (isRefusal(e)) refusedAt.set(host, Date.now());
           summary.description_jobs_failed += 1;
           log(`Description for ${job.job_id} failed: ${e.message}`);
           return null;
@@ -924,7 +992,10 @@ export async function runFeed(opts, deps) {
       if (noTime()) return Promise.resolve(NO_TIME);
       pageCache.set(job.job_id, track((async () => {
         const board = job._board || { ats: job.ats, token: job.company_board };
+        const host = boardHost(board);
+        if (refusedNow(host)) { summary.description_jobs_failed += 1; summary.description_jobs_not_asked += 1; return null; }
         const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
+        if (!verdict.allowed && verdict.transient) refusedAt.set(host, Date.now());
         const paths = jobPathsFor(board, job);
         const jobOk = verdict.allowed && paths && robotsVerdict(await (robotsCache || ROBOTS_CACHE).get(boardHost(board)), ROBOTS_AGENT, paths).allowed;
         if (!jobOk) { summary.description_jobs_failed += 1; log(`Job page for ${job.job_id} skipped: robots.txt`); return null; }
@@ -935,6 +1006,7 @@ export async function runFeed(opts, deps) {
           return d;
         } catch (e) {
           if (e.status === 404 || e.status === 410) return 'closed';
+          if (isRefusal(e)) refusedAt.set(host, Date.now());
           summary.description_jobs_failed += 1;
           log(`Job page for ${job.job_id} failed: ${e.message}`);
           return null;
@@ -1018,12 +1090,21 @@ export async function runFeed(opts, deps) {
           mapLimit(batch.filter(needsJobPage), WORKDAY.detailConcurrency, (j) => liveJobPage(j)),
         ]);
         // The fetches of this batch, or the moment the run must wrap up, whichever comes first.
+        const batchStart = Date.now();
+        batchLast = {};
         let timer = null;
         const left = (deadline.timeLeftMs ? deadline.timeLeftMs() : Infinity) - DELIVERY.stopReserveMs;
         const first = !fetching || left === Infinity ? await fetches : await Promise.race([
           fetches, new Promise((res) => { timer = setTimeout(() => res(NO_TIME), Math.max(0, left)); }),
         ]);
         clearTimeout(timer);
+        // Which platforms the batch waited for: its three slowest, ms from the batch's start to their last answer.
+        if (fetching && summary.delivery_batches.length < 25) {
+          summary.delivery_batches.push({
+            jobs: batch.length, ms: Date.now() - batchStart,
+            slowest: Object.fromEntries(Object.entries(batchLast).map(([a, at]) => [a, at - batchStart]).sort((x, y) => y[1] - x[1]).slice(0, 3)),
+          });
+        }
         const late = first === NO_TIME; // some fetches are still under way: deliver the jobs before the first of them
         if (late) fetches.catch(() => {});
         const blockText = late ? null : first[0];

@@ -346,6 +346,39 @@ test('on-demand descriptions respect per-host pacing (Lever >= 1 s, Workable >= 
   assert.ok(Date.now() - t0 >= 110, 'third workable call waits two gaps');
 });
 
+test('pacing: unchanged gaps for every platform but Oracle; Oracle is paced per pod and falls back after a refusal', async () => {
+  const { hostPacer, HOST_GAP_MS, PER_HOST_GAP_MS, REFUSED_GAP_MS } = await import('../src/core/feed.js');
+  // Workday, Lever, Workable, Personio, Teamtailor, JazzHR, Pinpoint: as before this change (owner 2026-12-16: no
+  // pacing change that works around refusals; Workday sites do refuse).
+  assert.deepEqual(HOST_GAP_MS, { greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 100 });
+  assert.deepEqual(PER_HOST_GAP_MS, { oracle: 250 }, 'one pod never gets more than the 4 request starts a second it could get before');
+  assert.deepEqual(REFUSED_GAP_MS, { oracle: 250 });
+  const took = async (fn) => { const t0 = Date.now(); await fn(); return Date.now() - t0; };
+
+  // Same pod: the per-pod gap applies. Different pods: only the small gap over all pods.
+  const pace = hostPacer({ oracle: 5, workday: 40 }, { oracle: 150 });
+  assert.ok(await took(() => Promise.all([pace('oracle', 'a'), pace('oracle', 'a'), pace('oracle', 'a')])) >= 290, 'third call on one pod waits two per-pod gaps');
+  const many = await took(() => Promise.all(['b', 'c', 'd', 'e', 'f'].map((h) => pace('oracle', h))));
+  assert.ok(many >= 15 && many < 140, `five pods: ${many} ms`);
+  // A pod's queue does not hold other pods back.
+  const mixed = await took(async () => { const slow = Promise.all([pace('oracle', 'g'), pace('oracle', 'g'), pace('oracle', 'g')]); await pace('oracle', 'h'); return slow.then(() => {}, () => {}) && null; });
+  assert.ok(mixed < 140, `another pod started after ${mixed} ms`);
+  // A caller that names no pod (Companies Hiring's fallback) keeps the old pace: the per-pod gap over all its calls.
+  const blind = hostPacer({ oracle: 5 }, { oracle: 150 });
+  assert.ok(await took(() => Promise.all([blind('oracle'), blind('oracle'), blind('oracle')])) >= 290);
+  // A platform without a per-host gap ignores the host: one gap over the whole platform, as before.
+  assert.ok(await took(() => Promise.all([pace('workday', 'x'), pace('workday', 'y'), pace('workday', 'z')])) >= 75);
+
+  // After a refusal: 250 ms over all pods for the rest of the run; never faster than the platform already was.
+  const p2 = hostPacer({ oracle: 5 }, { oracle: 20 });
+  p2.slowDown('oracle');
+  assert.ok(await took(() => Promise.all([p2('oracle', 'a'), p2('oracle', 'b'), p2('oracle', 'c')])) >= 490, 'different pods now wait the fallback gap');
+  const p3 = hostPacer({ oracle: 400, lever: 30 }, {});
+  p3.slowDown('oracle'); p3.slowDown('lever');
+  assert.ok(await took(() => Promise.all([p3('oracle', 'a'), p3('oracle', 'b')])) >= 390, 'a larger gap stays');
+  assert.ok(await took(() => Promise.all([p3('lever'), p3('lever'), p3('lever')])) < 200, 'no fallback gap defined: unchanged');
+});
+
 test('EU Lever boards: index header "lever:eu:<token>" -> EU API source_url, fetched_at and descriptions from the EU host', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jobs-index-'));
   try {
