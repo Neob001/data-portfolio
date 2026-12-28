@@ -19,7 +19,7 @@ concurrency:
 jobs:
   timing:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,7 +31,14 @@ jobs:
       - name: Install the Actor's packages
         working-directory: actors/ats-jobs-feed
         run: npm install --omit=dev --no-audit --no-fund
-      - name: Run the cases
+      - name: Main's code next to it, for the before figures
+        run: |
+          git fetch -q --depth=1 origin main
+          git worktree add -q /tmp/base FETCH_HEAD
+          cd /tmp/base/actors/ats-jobs-feed && npm install --omit=dev --no-audit --no-fund
+      - name: Run the cases (main's code and this branch's, one after the other)
+        env:
+          BASE_ACTOR: /tmp/base/actors/ats-jobs-feed
         run: python3 tmp_timing/run_cases.py
       - name: Commit the result to this branch
         if: always()

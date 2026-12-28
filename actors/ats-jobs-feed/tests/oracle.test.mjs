@@ -225,6 +225,37 @@ test('detail: texts joined and cleaned; a closed job (HTTP 200, no item) is skip
   assert.ok(!off.calls.some((u) => u.includes('RequisitionDetails')));
 });
 
+test('pacing: each request names its pod; a pod answering 429 slows the run down for good; the summary says where time went', async () => {
+  const pacer = () => {
+    const seen = [];
+    const slowed = [];
+    const pace = async (ats, host) => { seen.push([ats, host]); };
+    pace.slowDown = (ats) => slowed.push(ats);
+    return { pace, seen, slowed };
+  };
+  const pod = oracleParts(BOARD.token).host;
+  const ok = pacer();
+  const a = await live({ companyUrls: [boardUrlFor(BOARD)] }, fakeOracle(), { pacer: ok.pace });
+  assert.ok(ok.seen.length >= 5 && ok.seen.every(([ats, host]) => ats === 'oracle' && host === pod), JSON.stringify(ok.seen.slice(0, 3)));
+  assert.deepEqual(ok.slowed, []);
+  const t = a.summary.fetch_timing.oracle;
+  assert.equal(t.requests, ok.seen.length);
+  assert.equal(t.failed, 0, 'the missing robots.txt (HTTP 404) is an answer, not a failure');
+  assert.ok(t.wait_ms >= 0 && t.net_ms >= 0 && t.wall_ms >= 0 && !('slowed' in t));
+  assert.ok(Array.isArray(a.summary.delivery_batches));
+
+  const hit = pacer();
+  const b = await live({ companyUrls: [boardUrlFor(BOARD)] }, fakeOracle({ detail: (id) => { if (id === '14435') throw httpError(429); return MAIN.details[id]; } }), { pacer: hit.pace });
+  assert.deepEqual([...new Set(hit.slowed)], ['oracle']);
+  assert.equal(b.summary.fetch_timing.oracle.slowed, true);
+  assert.equal(b.summary.fetch_timing.oracle.failed, 1);
+  assert.equal(b.rows.length, 3, 'the job is still delivered, without description');
+  // HTTP 500 is no refusal.
+  const down = pacer();
+  await live({ companyUrls: [boardUrlFor(BOARD)] }, fakeOracle({ detail: (id) => { if (id === '14435') throw httpError(500); return MAIN.details[id]; } }), { pacer: down.pace });
+  assert.deepEqual(down.slowed, []);
+});
+
 test('several sites of one pod: a requisition is kept once and the index remembers its other ids', async () => {
   const on = (site) => { const board = { ats: 'oracle', token: `eglz.fa.us2/${site}` }; return { board, name: `Site ${site}`, jobs: parseBoard(board, MAIN.list).jobs.map((j) => ({ ...j, company_name: `Site ${site}`, source_url: apiUrlFor(board), fetched_at: new Date(NOW).toISOString() })) }; };
   const merged = mergeOraclePod([on('CX_10'), on('CX_2'), on('CX')]);

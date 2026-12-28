@@ -236,7 +236,7 @@ export async function* streamShardLines(base, rel, { timeoutMs = 120000, stallMs
 // run ends by itself instead of being killed (status TIMED-OUT, no summary): no description fetch starts with less
 // than `fetchReserveMs` left, fetches still under way are left behind at `stopReserveMs`, and the rows whose
 // descriptions arrived are delivered. Only complete rows are delivered and charged; stop_reason 'run_timeout'.
-export const DELIVERY = { chunkRows: 100, descriptionBatch: 200, fetchReserveMs: 25000, stopReserveMs: 12000, exitReserveMs: 5000, cacheBoards: 1500, cacheJobs: 6000 };
+export const DELIVERY = { chunkRows: 100, descriptionBatch: 200, fetchReserveMs: 25000, stopReserveMs: 12000, exitReserveMs: 5000, cacheBoards: 1500, cacheJobs: 6000, refusedHostMs: 15000 };
 /** Status message of a run that ended by itself because its timeout was near (stop_reason 'run_timeout'). */
 export function runTimeoutMessage(rows, maxResults) {
   return `${rows} of up to ${maxResults} jobs delivered: the run reached its timeout. Only delivered jobs are charged. `
@@ -683,14 +683,14 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
 // JazzHR / Pinpoint: one subdomain per company on one platform, career pages and job pages are HTML: 500 ms.
 // Oracle: every customer has its own pod (host). Measured 2026-12-28: a pod answers a job detail in about 0.3 s, and
 // the one gap of 250 ms over ALL pods was the whole delivery time of runs with many Oracle jobs (208 requests = 52 s,
-// 209 s of queueing). So the gap is now per pod: 500 ms between request starts on ONE pod (half of what one pod could
-// get before), 100 ms over all pods. After any HTTP 429 / 403 from an Oracle pod the run goes back to 250 ms over all
-// pods for the rest of the run (hostPacer().slowDown).
+// 209 s of queueing). So the gap is now per pod: 250 ms between request starts on ONE pod (what a single pod could
+// already get before, never more), 100 ms over all pods. After any HTTP 429 / 403 from an Oracle pod the run goes back
+// to 250 ms over all pods for the rest of the run (hostPacer().slowDown).
 export const HOST_GAP_MS = {
   greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 100,
 };
 /** Gap between request starts on one host of a platform whose customers each have their own host. */
-export const PER_HOST_GAP_MS = { oracle: 500 };
+export const PER_HOST_GAP_MS = { oracle: 250 };
 /** Platform-wide gap a platform falls back to for the rest of a run once one of its hosts refuses (HTTP 429 / 403). */
 export const REFUSED_GAP_MS = { oracle: 250 };
 
@@ -821,7 +821,7 @@ export async function runFeed(opts, deps) {
     try {
       return await call();
     } catch (e) {
-      s.failed += 1;
+      if (e?.status !== 404 && e?.status !== 410) s.failed += 1; // 404 / 410 are answers: no robots.txt, job closed
       // A platform that refuses is asked more slowly for the rest of the run (never faster).
       if ((e?.status === 429 || e?.status === 403) && pace.slowDown && REFUSED_GAP_MS[ats]) {
         if (!s.slowed) log(`${ats}: HTTP ${e.status}, back to ${REFUSED_GAP_MS[ats]} ms between requests for the rest of the run`);
@@ -843,7 +843,7 @@ export async function runFeed(opts, deps) {
     ranking: ranked ? 'relevance' : 'newest',
     boards_requested: 0, boards_ok: 0, boards_failed: 0, boards_truncated: 0, failed_boards: [], shards_total: 0, shards_read: 0, shards_failed: 0,
     ranking_passes: 0, index_scan_ms: 0, delivery_ms: 0, description_boards_fetched: 0, description_boards_failed: 0, descriptions_unavailable: 0,
-    description_jobs_fetched: 0, description_jobs_failed: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
+    description_jobs_fetched: 0, description_jobs_failed: 0, description_jobs_not_asked: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
     index_built_at: null, index_jobs: null, used_fallback: false, fallback_reason: null, bad_refs: opts.badRefs || [],
     delivery_batches: [],
     get fetch_timing() {
@@ -910,6 +910,12 @@ export async function runFeed(opts, deps) {
   const settled = new WeakSet();
   const track = (p) => { const done = () => settled.add(p); p.then(done, done); return p; };
   const noTime = () => !deadline.hasTimeFor(DELIVERY.fetchReserveMs);
+  // A site that just refused (robots.txt or a job answered HTTP 429 / 403, or robots.txt was unreachable) is not asked
+  // again for DELIVERY.refusedHostMs: its other jobs of the batch are delivered without description at once. Before,
+  // every one of them asked the refusing site again (and once more as a retry).
+  const refusedAt = new Map(); // host -> ms
+  const refusedNow = (host) => Date.now() - (refusedAt.get(host) ?? -Infinity) < DELIVERY.refusedHostMs;
+  const isRefusal = (e) => e?.status === 429 || e?.status === 403;
 
   // ---- on-demand descriptions: one live API call per board returns all its jobs; cached per run.
   const boardCache = new Map(); // boardKey -> Promise<Map(job_id -> description_text) | null>
@@ -933,8 +939,15 @@ export async function runFeed(opts, deps) {
       if (noTime()) return Promise.resolve(NO_TIME);
       detailCache.set(job.job_id, track((async () => {
         const board = job._board || { ats: job.ats, token: job.company_board };
+        const host = boardHost(board);
+        if (refusedNow(host)) { summary.description_jobs_failed += 1; summary.description_jobs_not_asked += 1; return null; }
         const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
-        if (!verdict.allowed) { summary.description_jobs_failed += 1; log(`Description for ${job.job_id} skipped: ${verdict.reason}`); return null; }
+        if (!verdict.allowed) {
+          if (verdict.transient) refusedAt.set(host, Date.now());
+          summary.description_jobs_failed += 1;
+          log(`Description for ${job.job_id} skipped: ${verdict.reason}`);
+          return null;
+        }
         const url = detailUrlFor(board, job.job_url);
         if (!url) { summary.description_jobs_failed += 1; return null; }
         if (noTime()) return NO_TIME;
@@ -946,6 +959,7 @@ export async function runFeed(opts, deps) {
           return d;
         } catch (e) {
           if (e.status === 404 || e.status === 410) return 'closed';
+          if (isRefusal(e)) refusedAt.set(host, Date.now());
           summary.description_jobs_failed += 1;
           log(`Description for ${job.job_id} failed: ${e.message}`);
           return null;
@@ -976,7 +990,10 @@ export async function runFeed(opts, deps) {
       if (noTime()) return Promise.resolve(NO_TIME);
       pageCache.set(job.job_id, track((async () => {
         const board = job._board || { ats: job.ats, token: job.company_board };
+        const host = boardHost(board);
+        if (refusedNow(host)) { summary.description_jobs_failed += 1; summary.description_jobs_not_asked += 1; return null; }
         const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
+        if (!verdict.allowed && verdict.transient) refusedAt.set(host, Date.now());
         const paths = jobPathsFor(board, job);
         const jobOk = verdict.allowed && paths && robotsVerdict(await (robotsCache || ROBOTS_CACHE).get(boardHost(board)), ROBOTS_AGENT, paths).allowed;
         if (!jobOk) { summary.description_jobs_failed += 1; log(`Job page for ${job.job_id} skipped: robots.txt`); return null; }
@@ -987,6 +1004,7 @@ export async function runFeed(opts, deps) {
           return d;
         } catch (e) {
           if (e.status === 404 || e.status === 410) return 'closed';
+          if (isRefusal(e)) refusedAt.set(host, Date.now());
           summary.description_jobs_failed += 1;
           log(`Job page for ${job.job_id} failed: ${e.message}`);
           return null;

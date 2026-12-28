@@ -112,6 +112,7 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
     description_boards_failed: summary.description_boards_failed,
     description_jobs_fetched: summary.description_jobs_fetched,
     description_jobs_failed: summary.description_jobs_failed,
+    description_jobs_not_asked: summary.description_jobs_not_asked,
     description_blocks_fetched: summary.description_blocks_fetched,
     description_blocks_failed: summary.description_blocks_failed,
     boards_truncated: summary.boards_truncated,
