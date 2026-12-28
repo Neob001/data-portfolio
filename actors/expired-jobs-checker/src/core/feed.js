@@ -696,8 +696,9 @@ export const REFUSED_GAP_MS = { oracle: 250 };
 
 /**
  * pace(ats, host?) resolves when a request to that platform may start: `gaps[ats]` apart over the whole platform and,
- * where `perHost[ats]` is set, that far apart on the same host (no host given: all such calls count as one host). The platform-wide slots are given
- * out in the order asked; a request that also waits for its host starts later without holding the others back.
+ * where `perHost[ats]` is set, that far apart on the same host (no host given: all such calls count as one host).
+ * The platform-wide slots are given out in the order asked; a request that also waits for its host starts later
+ * without holding the others back.
  * pace.slowDown(ats): the platform's gap becomes REFUSED_GAP_MS[ats] (never smaller than it was) from now on.
  */
 export function hostPacer(gaps = HOST_GAP_MS, perHost = PER_HOST_GAP_MS) {
