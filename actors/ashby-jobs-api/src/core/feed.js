@@ -787,7 +787,30 @@ export async function runFeed(opts, deps) {
   const deadline = deps.deadline || createDeadline();
   const rawFetchText = deps.fetchText || defaultFetchText;
   // Pages, robots.txt and feeds are paced per ATS like the JSON calls.
-  const fetchText = async (url, o) => { await pace(atsOfUrl(url)); return rawFetchText(url, o); };
+  // Where the time of the run's own requests to job sites goes, per platform (summary.fetch_timing): how many
+  // requests, how long they waited for the platform's pacing gap (wait_ms), how long the answers took (net_ms, summed
+  // over requests that may overlap) and the span from the first request to the last answer (wall_ms).
+  const timing = {};
+  async function timed(url, call) {
+    const ats = atsOfUrl(url) || 'other';
+    const t0 = Date.now();
+    const s = timing[ats] || (timing[ats] = { requests: 0, failed: 0, wait_ms: 0, net_ms: 0, first: t0, last: t0 });
+    s.requests += 1;
+    await pace(atsOfUrl(url));
+    const t1 = Date.now();
+    s.wait_ms += t1 - t0;
+    try {
+      return await call();
+    } catch (e) {
+      s.failed += 1;
+      throw e;
+    } finally {
+      const t2 = Date.now();
+      s.net_ms += t2 - t1;
+      s.last = Math.max(s.last, t2);
+    }
+  }
+  const fetchText = (url, o) => timed(url, () => rawFetchText(url, o));
   const robotsCache = deps.robotsCache || undefined;
   const summary = {
     mode: opts.mode, rows: 0, charged_events: 0, matched: 0, skipped_seen: 0, skipped_closed: 0, stop_reason: 'exhausted',
@@ -796,14 +819,16 @@ export async function runFeed(opts, deps) {
     ranking_passes: 0, index_scan_ms: 0, delivery_ms: 0, description_boards_fetched: 0, description_boards_failed: 0, descriptions_unavailable: 0,
     description_jobs_fetched: 0, description_jobs_failed: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
     index_built_at: null, index_jobs: null, used_fallback: false, fallback_reason: null, bad_refs: opts.badRefs || [],
+    get fetch_timing() {
+      return Object.fromEntries(Object.entries(timing).map(([ats, s]) => [ats, {
+        requests: s.requests, failed: s.failed, wait_ms: s.wait_ms, net_ms: s.net_ms, wall_ms: s.last - s.first,
+      }]));
+    },
   };
   const delivered = new Set();
   const perCompany = new Map();
   let stopped = false;
-  const pacedFetchJson = (fj) => async (url, o) => {
-    await pace(atsOfUrl(url));
-    return (fj || libFetchJson)(url, o);
-  };
+  const pacedFetchJson = (fj) => (url, o) => timed(url, () => (fj || libFetchJson)(url, o));
   const paced = pacedFetchJson(deps.fetchJson);
 
   /** Incremental check for a job that passed the filters; stamps its relevance. Counts into `c`. */

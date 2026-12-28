@@ -1,0 +1,44 @@
+# Branch-only measurement for claude/description-read-speed: runs the Jobs Feed code of this branch on a GitHub runner
+# (local storage, no Apify, nothing charged, nothing published) with three 300-row inputs and commits the timings to
+# tmp_timing/result_<label>.json on this branch. Reads the same public job sites the Actor and the nightly build read,
+# at the Actor's own pace. Delete this file and tmp_timing/ before the branch is merged.
+name: description timing (branch only)
+
+on:
+  push:
+    branches: ['claude/description-read-speed']
+    paths: ['.github/workflows/descr-timing.yml', 'tmp_timing/trigger.txt']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: descr-timing
+  cancel-in-progress: false
+
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the Actor's packages
+        working-directory: actors/ats-jobs-feed
+        run: npm install --omit=dev --no-audit --no-fund
+      - name: Run the cases
+        run: python3 tmp_timing/run_cases.py
+      - name: Commit the result to this branch
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f tmp_timing/result_*.json
+          git commit -q -m "description timing result (run ${{ github.run_id }})" || echo "nothing to commit"
+          git pull -q --rebase origin claude/description-read-speed
+          git push -q origin HEAD:claude/description-read-speed

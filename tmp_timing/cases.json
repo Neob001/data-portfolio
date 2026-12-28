@@ -1,0 +1,8 @@
+{
+ "label": "baseline",
+ "cases": [
+  {"name": "nurse 300", "input": {"keywords": ["nurse"], "maxResults": 300}},
+  {"name": "software engineer 300", "input": {"keywords": ["software engineer"], "maxResults": 300}},
+  {"name": "newest 300 (maxPerCompany 3)", "input": {"maxResults": 300, "maxPerCompany": 3}}
+ ]
+}
