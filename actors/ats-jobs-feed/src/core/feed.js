@@ -809,6 +809,7 @@ export async function runFeed(opts, deps) {
   // requests, how long they waited for the platform's pacing gap (wait_ms), how long the answers took (net_ms, summed
   // over requests that may overlap) and the span from the first request to the last answer (wall_ms).
   const timing = {};
+  let batchLast = {}; // platform -> when its last answer of the current delivery batch came
   async function timed(url, call) {
     const ats = atsOfUrl(url) || 'other';
     const t0 = Date.now();
@@ -832,6 +833,7 @@ export async function runFeed(opts, deps) {
       const t2 = Date.now();
       s.net_ms += t2 - t1;
       s.last = Math.max(s.last, t2);
+      batchLast[ats] = t2;
     }
   }
   const fetchText = (url, o) => timed(url, () => rawFetchText(url, o));
@@ -843,6 +845,7 @@ export async function runFeed(opts, deps) {
     ranking_passes: 0, index_scan_ms: 0, delivery_ms: 0, description_boards_fetched: 0, description_boards_failed: 0, descriptions_unavailable: 0,
     description_jobs_fetched: 0, description_jobs_failed: 0, description_blocks_fetched: 0, description_blocks_failed: 0,
     index_built_at: null, index_jobs: null, used_fallback: false, fallback_reason: null, bad_refs: opts.badRefs || [],
+    delivery_batches: [],
     get fetch_timing() {
       return Object.fromEntries(Object.entries(timing).map(([ats, s]) => [ats, {
         requests: s.requests, failed: s.failed, wait_ms: s.wait_ms, net_ms: s.net_ms, wall_ms: s.last - s.first, ...(s.slowed ? { slowed: true } : {}),
@@ -1067,12 +1070,21 @@ export async function runFeed(opts, deps) {
           mapLimit(batch.filter(needsJobPage), WORKDAY.detailConcurrency, (j) => liveJobPage(j)),
         ]);
         // The fetches of this batch, or the moment the run must wrap up, whichever comes first.
+        const batchStart = Date.now();
+        batchLast = {};
         let timer = null;
         const left = (deadline.timeLeftMs ? deadline.timeLeftMs() : Infinity) - DELIVERY.stopReserveMs;
         const first = !fetching || left === Infinity ? await fetches : await Promise.race([
           fetches, new Promise((res) => { timer = setTimeout(() => res(NO_TIME), Math.max(0, left)); }),
         ]);
         clearTimeout(timer);
+        // Which platforms the batch waited for: its three slowest, ms from the batch's start to their last answer.
+        if (fetching && summary.delivery_batches.length < 25) {
+          summary.delivery_batches.push({
+            jobs: batch.length, ms: Date.now() - batchStart,
+            slowest: Object.fromEntries(Object.entries(batchLast).map(([a, at]) => [a, at - batchStart]).sort((x, y) => y[1] - x[1]).slice(0, 3)),
+          });
+        }
         const late = first === NO_TIME; // some fetches are still under way: deliver the jobs before the first of them
         if (late) fetches.catch(() => {});
         const blockText = late ? null : first[0];

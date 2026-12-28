@@ -121,6 +121,7 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
     index_scan_ms: summary.index_scan_ms,
     delivery_ms: summary.delivery_ms,
     fetch_timing: summary.fetch_timing,
+    delivery_batches: summary.delivery_batches,
     index_built_at: summary.index_built_at,
     used_fallback: summary.used_fallback,
     fallback_reason: summary.fallback_reason,

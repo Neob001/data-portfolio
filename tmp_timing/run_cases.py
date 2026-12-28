@@ -43,7 +43,7 @@ for case in cfg['cases']:
         'without_description_by_ats': dict(collections.Counter(a for _, a, _b, s in rows if s != 'included')),
         'job_ids': [r[0] for r in rows],
         'summary': {k: summ.get(k) for k in ('rows', 'stop_reason', 'index_scan_ms', 'delivery_ms', 'duration_ms', 'description_boards_fetched', 'description_boards_failed',
-                                              'description_jobs_fetched', 'description_jobs_failed', 'skipped_closed', 'descriptions_unavailable', 'fetch_timing', '_missing')},
+                                              'description_jobs_fetched', 'description_jobs_failed', 'skipped_closed', 'descriptions_unavailable', 'fetch_timing', 'delivery_batches', '_missing')},
         'log_failures': dict(collections.Counter(' '.join(l.split()[-4:])[-60:] for l in log if 'failed' in l or 'skipped' in l).most_common(6)),
         'log_tail': log[-3:],
     })
