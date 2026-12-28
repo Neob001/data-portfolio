@@ -363,6 +363,9 @@ test('pacing: unchanged gaps for every platform but Oracle; Oracle is paced per 
   // A pod's queue does not hold other pods back.
   const mixed = await took(async () => { const slow = Promise.all([pace('oracle', 'g'), pace('oracle', 'g'), pace('oracle', 'g')]); await pace('oracle', 'h'); return slow.then(() => {}, () => {}) && null; });
   assert.ok(mixed < 140, `another pod started after ${mixed} ms`);
+  // A caller that names no pod (Companies Hiring's fallback) keeps the old pace: the per-pod gap over all its calls.
+  const blind = hostPacer({ oracle: 5 }, { oracle: 150 });
+  assert.ok(await took(() => Promise.all([blind('oracle'), blind('oracle'), blind('oracle')])) >= 290);
   // A platform without a per-host gap ignores the host: one gap over the whole platform, as before.
   assert.ok(await took(() => Promise.all([pace('workday', 'x'), pace('workday', 'y'), pace('workday', 'z')])) >= 75);
 
