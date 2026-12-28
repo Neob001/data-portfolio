@@ -1,0 +1,62 @@
+# ONE-OFF trial of the iCIMS source, on this branch only (owner: source icims approved 2026-12-26; trial 2026-12-28).
+# Runs when this file is pushed to claude/source-icims. Reads at most 200 candidate portals: robots.txt and the first
+# list page of each (validate), then their job lists and at most 20 job pages per portal inside 30 minutes (build), at
+# the source's own pace (2 request starts a second over all portals). Publishes NOTHING: no release asset, no index;
+# the only output is scripts/jobs_index/trial/icims_trial_result.json, committed back to this branch (counts, the
+# build report and a few job records without their description text).
+# Delete this file before the branch is merged.
+name: icims trial (branch only)
+
+on:
+  push:
+    branches: ['claude/source-icims']
+    paths: ['.github/workflows/icims-trial.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: icims-trial
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: scripts/jobs_index
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Do portal hosts resolve from this runner? (DNS only, no request)
+        run: python3 trial/icims_trial_summary.py dns
+
+      - name: Check 200 candidate portals (robots.txt, then list page 0)
+        timeout-minutes: 20
+        continue-on-error: true
+        run: python3 validate_boards.py --icims --ats icims --limit 200 2>&1 | tail -40 | tee trial/validate_tail.txt
+
+      - name: Read the portals that passed (lists, then job pages)
+        timeout-minutes: 40
+        continue-on-error: true
+        run: node --max-old-space-size=4096 build_index.mjs --ats icims --icims --limit 200 --out trial_index --no-tech --icims-list-budget-min 15 --icims-budget-min 30 2>&1 | tail -60 | tee trial/build_tail.txt
+
+      - name: Summarise
+        if: always()
+        run: python3 trial/icims_trial_summary.py summary
+
+      - name: Commit the result to this branch
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f trial/icims_trial_result.json
+          git commit -q -m "iCIMS trial result (run ${{ github.run_id }})" || echo "nothing to commit"
+          git push -q origin HEAD:claude/source-icims
