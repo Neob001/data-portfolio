@@ -5,7 +5,7 @@ import { Actor, log } from 'apify';
 import { writeRunSummary } from '../lib/run_summary.js';
 import { loadTracker } from '../lib/incremental.js';
 import { normalizeInput, filterIdentity } from './filters.js';
-import { runFeed, INDEX_BASE_URL } from './feed.js';
+import { runFeed, INDEX_BASE_URL, runTimeoutMessage } from './feed.js';
 import { shouldChargeRunFee } from './run_fee.js';
 import { runTechMode } from './tech_actor_main.js';
 
@@ -64,8 +64,13 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
   try {
     summary = await runFeed(opts, {
       indexBaseUrl: process.env.JOBS_INDEX_URL || INDEX_BASE_URL,
-      pushData: (row) => Actor.pushData(row),
+      pushData: (rows) => Actor.pushData(rows), // one row or a chunk of rows
       charge: (ev) => Actor.charge(ev),
+      // How many more events of this kind the user's charge limit allows (Infinity without a limit): lets the feed
+      // push and charge rows in chunks without pushing a row it cannot charge. null = unknown: row by row.
+      chargeRoom: (eventName) => {
+        try { return Actor.getChargingManager().calculateMaxEventChargeCountWithinLimit(eventName); } catch { return null; }
+      },
       tracker: inc?.tracker ?? null,
       log: (m) => log.info(m),
       aggregators,
@@ -122,6 +127,8 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
   });
   if (summary.stop_reason === 'charge_limit') {
     await Actor.exit({ statusMessage: `Charge limit reached after ${summary.rows} jobs` });
+  } else if (summary.stop_reason === 'run_timeout') {
+    await Actor.exit({ statusMessage: runTimeoutMessage(summary.rows, opts.maxResults) });
   } else if (allLiveFailed && summary.rows === 0 && summary.failed_boards.some((b) => b.robots) && summary.failed_boards.every((b) => b.robots || b.status === 404)) {
     // A site whose robots.txt disallows its job pages is never read: an input choice, not an outage.
     const blocked = summary.failed_boards.filter((b) => b.robots).map((b) => b.board);
