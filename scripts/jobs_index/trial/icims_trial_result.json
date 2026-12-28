@@ -1,0 +1,138 @@
+{
+ "written_at": "2026-12-28T03:57:13Z",
+ "dns": {
+  "at": "2026-12-28T03:53:52Z",
+  "hosts": {
+   "1stheritage-attainfinance.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "2careers-petsmart.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "abudhabi-nyu.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "careers-sdilafarga.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "careers-sdsurf.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "careers-se.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "yourmovecareers-lslps.icims.com": "gaierror: [Errno -2] Name or service not known",
+   "youthjobs-boston.icims.com": "gaierror: [Errno -2] Name or service not known"
+  }
+ },
+ "validate": {
+  "checked": 200,
+  "statuses": {
+   "-1": 200
+  },
+  "reasons": {
+   "robots.txt unreachable": 200
+  },
+  "examples": {
+   "-1": [
+    {
+     "token": "1stheritage-attainfinance",
+     "checked": "2026-12-28",
+     "ts": 1798430032.8812895,
+     "status": -1,
+     "reason": "robots.txt unreachable"
+    },
+    {
+     "token": "2careers-petsmart",
+     "checked": "2026-12-28",
+     "ts": 1798430032.8821526,
+     "status": -1,
+     "reason": "robots.txt unreachable"
+    },
+    {
+     "token": "abudhabi-nyu",
+     "checked": "2026-12-28",
+     "ts": 1798430032.882477,
+     "status": -1,
+     "reason": "robots.txt unreachable"
+    },
+    {
+     "token": "academiccareers-udst",
+     "checked": "2026-12-28",
+     "ts": 1798430032.8826022,
+     "status": -1,
+     "reason": "robots.txt unreachable"
+    }
+   ]
+  },
+  "portals_with_a_list": 0,
+  "jobs_on_first_pages_or_more": 0,
+  "jobs_per_portal": null,
+  "log_tail": "03:53:52 to check: {'icims': 200} | already fresh: 0\n03:57:13 boards.json: 20345 boards {'ashby': {'boards': 2859, 'jobs': 55539}, 'greenhouse': {'boards': 3822, 'jobs': 154805}, 'jazzhr': {'boards': 5, 'jobs': 2271}, 'lever': {'boards': 1626, 'jobs': 53754}, 'personio': {'boards': 2397, 'jobs': 22853}, 'pinpoint': {'boards': 128, 'jobs': 5772}, 'recruitee': {'boards': 777, 'jobs': 13129}, 'teamtailor': {'boards': 1956, 'jobs': 39070}, 'workable': {'boards': 1979, 'jobs': 84660}, 'workday': {'boards': 4796, 'jobs': 850315}} (200s)\n"
+ },
+ "boards_json": {
+  "icims_boards": 0,
+  "sample": []
+ },
+ "build_report": {
+  "built_at": "2026-12-28T03:57:13.217Z",
+  "boards_in_input": 0,
+  "boards_with_jobs": 0,
+  "boards_empty": 0,
+  "boards_failed": 0,
+  "boards_skipped_rate_limited": 0,
+  "boards_skipped_budget": 0,
+  "workday_limits": {
+   "max_jobs_per_site": 300,
+   "site_budget_s": 90,
+   "queue_budget_min": 85,
+   "keep_pages": false,
+   "refusal_budget": 0,
+   "quick_repeat": "on"
+  },
+  "oracle_limits": null,
+  "icims_limits": {
+   "max_jobs_per_portal": 1000,
+   "max_new_job_pages_per_portal": 20,
+   "carry_days": 7,
+   "list_budget_min": 15,
+   "queue_budget_min": 30,
+   "gap_ms": 500
+  },
+  "queue_budget_min": {
+   "workday": 85,
+   "jazzhr": 80,
+   "pinpoint": 30,
+   "personio": 45,
+   "teamtailor": 45,
+   "icims": 15
+  },
+  "boards_skipped_budget_by_ats": {},
+  "fetch_budget_min": null,
+  "queue_minutes": {},
+  "by_ats": {},
+  "hosted": {},
+  "himalayas": null,
+  "boards_from": null,
+  "jobs_before_dedupe": 0,
+  "jobs": 0,
+  "shards": 0,
+  "codec": "brotli",
+  "total_bytes": 22,
+  "raw_bytes": 0,
+  "largest_shard_bytes": 0,
+  "companies_tech": null,
+  "fetch_seconds": 0,
+  "shard_seconds": 0,
+  "total_seconds": 0,
+  "failures_sample": []
+ },
+ "build_log_tail": "building index from 0 boards -> trial_index\nfetched in 0s; deduping, sharding and compressing...\n{\n \"built_at\": \"2026-12-28T03:57:13.217Z\",\n \"boards_in_input\": 0,\n \"boards_with_jobs\": 0,\n \"boards_empty\": 0,\n \"boards_failed\": 0,\n \"boards_skipped_rate_limited\": 0,\n \"boards_skipped_budget\": 0,\n \"workday_limits\": {\n  \"max_jobs_per_site\": 300,\n  \"site_budget_s\": 90,\n  \"queue_budget_min\": 85,\n  \"keep_pages\": false,\n  \"refusal_budget\": 0,\n  \"quick_repeat\": \"on\"\n },\n \"oracle_limits\": null,\n \"icims_limits\": {\n  \"max_jobs_per_portal\": 1000,\n  \"max_new_job_pages_per_portal\": 20,\n  \"carry_days\": 7,\n  \"list_budget_min\": 15,\n  \"queue_budget_min\": 30,\n  \"gap_ms\": 500\n },\n \"queue_budget_min\": {\n  \"workday\": 85,\n  \"jazzhr\": 80,\n  \"pinpoint\": 30,\n  \"personio\": 45,\n  \"teamtailor\": 45,\n  \"icims\": 15\n },\n \"boards_skipped_budget_by_ats\": {},\n \"fetch_budget_min\": null,\n \"queue_minutes\": {},\n \"by_ats\": {},\n \"hosted\": {},\n \"himalayas\": null,\n \"boards_from\": null,\n \"jobs_before_dedupe\": 0,\n \"jobs\": 0,\n \"shards\": 0,\n \"codec\": \"brotli\",\n \"total_bytes\": 22,\n \"raw_bytes\": 0,\n \"largest_shard_bytes\": 0,\n \"companies_tech\": null,\n \"fetch_seconds\": 0,\n \"shard_seconds\": 0,\n \"total_seconds\": 0,\n \"failures_sample\": []\n}\n",
+ "manifest": {
+  "built_at": "2026-12-28T03:57:13.217Z",
+  "jobs": 0,
+  "boards": 0,
+  "ats_counts": {}
+ },
+ "state": {
+  "boards": 0,
+  "jobs": 0,
+  "details": 0,
+  "tried": 0,
+  "error": "FileNotFoundError: [Errno 2] No such file or directory: '/home/runner/work/data-portfolio/data-portfolio/scripts/jobs_index/state/hosted/icims.jsonl.gz'",
+  "jobs_per_board": null,
+  "job_fields_filled": {},
+  "detail_fields_present": {},
+  "detail_fields_filled": {},
+  "sample_jobs": [],
+  "sample_details": []
+ }
+}
