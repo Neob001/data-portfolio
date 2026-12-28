@@ -229,6 +229,22 @@ export async function* streamShardLines(base, rel, { timeoutMs = 120000, stallMs
   }
 }
 
+// Delivery (runFeed). Rows are pushed and charged in chunks of `chunkRows` (one dataset call and one charge call per
+// chunk instead of two calls per row) when the caller can say how many rows the user's charge limit still allows
+// (deps.chargeRoom); without it, row by row as before. With descriptions, jobs are prepared `descriptionBatch` at a
+// time, so rows reach the dataset steadily and a long run holds few descriptions in memory. Near the run's timeout the
+// run ends by itself instead of being killed (status TIMED-OUT, no summary): no description fetch starts with less
+// than `fetchReserveMs` left, fetches still under way are left behind at `stopReserveMs`, and the rows whose
+// descriptions arrived are delivered. Only complete rows are delivered and charged; stop_reason 'run_timeout'.
+export const DELIVERY = { chunkRows: 100, descriptionBatch: 200, fetchReserveMs: 25000, stopReserveMs: 12000, exitReserveMs: 5000, cacheBoards: 1500, cacheJobs: 6000 };
+/** Status message of a run that ended by itself because its timeout was near (stop_reason 'run_timeout'). */
+export function runTimeoutMessage(rows, maxResults) {
+  return `${rows} of up to ${maxResults} jobs delivered: the run reached its timeout. Only delivered jobs are charged. `
+    + 'For the rest, raise the run timeout or lower maxResults.';
+}
+/** Returned by a description fetch that was not started because the run's timeout is near. */
+const NO_TIME = Symbol('no_time');
+
 /**
  * GET a text resource (pages, robots.txt, XML/RSS feeds). opts: { accept, meta, timeoutMs = 15000, retries = 0 }.
  * 429 / 5xx / network errors are retried with backoff; other HTTP errors throw at once (FetchError with
@@ -806,44 +822,70 @@ export async function runFeed(opts, deps) {
     return Boolean(r) && accept(job, r);
   }
 
+  // Rows wait in `pending` and go out in chunks (DELIVERY.chunkRows); `room` = job-result events the user's charge
+  // limit still allows, so no row is pushed that cannot be charged. Row by row when the caller gives no chargeRoom.
+  const pending = [];
+  const roomNow = () => { const r = deps.chargeRoom ? deps.chargeRoom('job-result') : null; return typeof r === 'number' && !Number.isNaN(r) ? r : null; };
+  let room = roomNow();
+  const chunkRows = room == null ? 1 : DELIVERY.chunkRows;
+  if (room == null) room = Infinity;
+  async function flush() {
+    if (!pending.length) return;
+    const rows = pending.splice(0);
+    await deps.pushData(chunkRows === 1 ? rows[0] : rows);
+    // PPE: one job-result per delivered row (with or without description); nothing else is charged.
+    const res = chunkRows === 1 ? await deps.charge({ eventName: 'job-result' }) : await deps.charge({ eventName: 'job-result', count: rows.length });
+    summary.charged_events += rows.length;
+    if (chunkRows > 1) room = roomNow() ?? Infinity;
+    if (res?.eventChargeLimitReached || room <= 0) { stopped = true; summary.stop_reason = 'charge_limit'; }
+  }
   async function emit(job) {
+    if (room <= 0) { stopped = true; summary.stop_reason = 'charge_limit'; return; } // the limit allows no row at all
     const row = toOutput(job, opts.includeDescription);
     if (row.description_status === 'unavailable') summary.descriptions_unavailable += 1;
-    await deps.pushData(row);
+    pending.push(row);
     delivered.add(job.job_id);
     perCompany.set(job.company_board, (perCompany.get(job.company_board) || 0) + 1);
     tracker?.observe(trackDate(job), job.job_id);
     summary.rows += 1;
-    // PPE: one job-result per delivered row (with or without description); nothing else is charged.
-    const res = await deps.charge({ eventName: 'job-result' });
-    summary.charged_events += 1;
-    if (res?.eventChargeLimitReached) { stopped = true; summary.stop_reason = 'charge_limit'; return; }
     if (summary.rows >= opts.maxResults) { stopped = true; summary.stop_reason = 'max_results'; }
+    if (pending.length >= room) { stopped = true; summary.stop_reason = 'charge_limit'; } // the last row the limit allows
+    if (stopped || pending.length >= chunkRows) await flush();
   }
+
+  // A description fetch is "settled" once its promise ended either way: when the run's time is up, a job whose fetch
+  // is still under way is not delivered (see deliver()).
+  const settled = new WeakSet();
+  const track = (p) => { const done = () => settled.add(p); p.then(done, done); return p; };
+  const noTime = () => !deadline.hasTimeFor(DELIVERY.fetchReserveMs);
 
   // ---- on-demand descriptions: one live API call per board returns all its jobs; cached per run.
   const boardCache = new Map(); // boardKey -> Promise<Map(job_id -> description_text) | null>
   function liveBoard(board) {
     const k = boardKey(board);
     if (!boardCache.has(k)) {
-      boardCache.set(k, fetchBoard(board, { fetchJson: paced, fetchText, robotsCache, skipName: true, maxDetails: 0, now: () => new Date(nowMs) })
+      if (noTime()) return Promise.resolve(NO_TIME); // not cached: nothing was asked
+      boardCache.set(k, track(fetchBoard(board, { fetchJson: paced, fetchText, robotsCache, skipName: true, maxDetails: 0, now: () => new Date(nowMs) })
         .then((r) => { summary.description_boards_fetched += 1; return new Map(r.jobs.map((j) => [j.job_id, j.description_text])); })
-        .catch((e) => { summary.description_boards_failed += 1; log(`Description fetch for ${k} failed: ${e.message}`); return null; }));
+        .catch((e) => { summary.description_boards_failed += 1; log(`Description fetch for ${k} failed: ${e.message}`); return null; })));
     }
     return boardCache.get(k);
   }
 
   // ---- Workday, Oracle: their list endpoints have no descriptions, so each delivered job gets one detail call.
   // -> { description_text, locations, country_codes } | 'closed' (HTTP 404, or Oracle's empty answer: closed since listed) | null
+  //    | NO_TIME (the run's timeout is near: not asked)
   const detailCache = new Map();
   function liveDetailJob(job) {
     if (!detailCache.has(job.job_id)) {
-      detailCache.set(job.job_id, (async () => {
+      if (noTime()) return Promise.resolve(NO_TIME);
+      detailCache.set(job.job_id, track((async () => {
         const board = job._board || { ats: job.ats, token: job.company_board };
         const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
         if (!verdict.allowed) { summary.description_jobs_failed += 1; log(`Description for ${job.job_id} skipped: ${verdict.reason}`); return null; }
         const url = detailUrlFor(board, job.job_url);
-        if (!url || !deadline.hasTimeFor(20000)) { summary.description_jobs_failed += 1; return null; }
+        if (!url) { summary.description_jobs_failed += 1; return null; }
+        if (noTime()) return NO_TIME;
         try {
           const r = await paced(url, { headers: { 'User-Agent': UA, 'accept-language': 'en-US' }, retries: 1, timeoutMs: 20000, minDelayMs: 1000 });
           const d = parseJobDetail(board, r);
@@ -856,7 +898,7 @@ export async function runFeed(opts, deps) {
           log(`Description for ${job.job_id} failed: ${e.message}`);
           return null;
         }
-      })());
+      })()));
     }
     return detailCache.get(job.job_id);
   }
@@ -875,17 +917,18 @@ export async function runFeed(opts, deps) {
   };
 
   // ---- JazzHR: the career page lists no descriptions; each delivered job without one gets its job page
-  // (schema.org JobPosting). -> parseJobPostingLd() result | 'closed' (HTTP 404/410) | null
+  // (schema.org JobPosting). -> parseJobPostingLd() result | 'closed' (HTTP 404/410) | null | NO_TIME
   const pageCache = new Map();
   function liveJobPage(job) {
     if (!pageCache.has(job.job_id)) {
-      pageCache.set(job.job_id, (async () => {
+      if (noTime()) return Promise.resolve(NO_TIME);
+      pageCache.set(job.job_id, track((async () => {
         const board = job._board || { ats: job.ats, token: job.company_board };
         const verdict = await boardRobots(board, { fetchText, cache: robotsCache });
         const paths = jobPathsFor(board, job);
         const jobOk = verdict.allowed && paths && robotsVerdict(await (robotsCache || ROBOTS_CACHE).get(boardHost(board)), ROBOTS_AGENT, paths).allowed;
         if (!jobOk) { summary.description_jobs_failed += 1; log(`Job page for ${job.job_id} skipped: robots.txt`); return null; }
-        if (!deadline.hasTimeFor(20000)) { summary.description_jobs_failed += 1; return null; }
+        if (noTime()) return NO_TIME;
         try {
           const d = parseJobPage(job.ats, await rawFetchTextPaced(job.job_url));
           if (d) summary.description_jobs_fetched += 1; else summary.description_jobs_failed += 1;
@@ -896,7 +939,7 @@ export async function runFeed(opts, deps) {
           log(`Job page for ${job.job_id} failed: ${e.message}`);
           return null;
         }
-      })());
+      })()));
     }
     return pageCache.get(job.job_id);
   }
@@ -942,58 +985,91 @@ export async function runFeed(opts, deps) {
    * Deliver matches in the given order, fetching descriptions only for jobs about to be delivered
    * (index records: one board call per board; Workday, Oracle: one detail call per job). Jobs found closed are
    * skipped (not delivered, not charged). `prechecked`: filters and the incremental check already ran.
+   * With descriptions, DELIVERY.descriptionBatch jobs are prepared at a time. Near the run's timeout the delivery ends
+   * by itself (stop_reason 'run_timeout'): a job whose description was not read in time is not delivered.
    */
+  const needsFetch = (job) => needsBoard(job) || needsDetail(job) || needsJobPage(job) || needsBlock(job);
+  const cutForTime = () => { stopped = true; summary.stop_reason = 'run_timeout'; };
   async function deliver(matches, { prechecked = false } = {}) {
-    let i = 0;
-    while (i < matches.length && !stopped) {
-      const batch = [];
-      while (i < matches.length && batch.length < opts.maxResults - summary.rows) {
-        const job = matches[i];
-        i += 1;
-        if (opts.maxPerCompany != null && (perCompany.get(job.company_board) || 0)
-          + batch.filter((b) => b.company_board === job.company_board).length >= opts.maxPerCompany) continue;
-        if (prechecked ? !delivered.has(job.job_id) : eligible(job)) batch.push(job);
-      }
-      if (!batch.length) break;
-      const boards = [...new Map(batch.filter(needsBoard).map((j) => [boardKey(j._board), j._board])).values()];
-      const blockJobs = batch.filter(needsBlock);
-      const [blockText] = await Promise.all([
-        blockJobs.length ? blockDescriptions(blockJobs) : null,
-        mapLimit(boards, 8, (b) => liveBoard(b)),
-        readDetails(batch.filter(needsDetail)),
-        mapLimit(batch.filter(needsJobPage), WORKDAY.detailConcurrency, (j) => liveJobPage(j)),
-      ]);
-      for (const job of batch) {
-        if (stopped) break;
-        if (blockText && needsBlock(job)) {
-          job.description_text = blockText.get(job.job_id) || null;
-        } else if (needsBoard(job)) {
-          const live = await liveBoard(job._board);
-          if (live && !live.has(job.job_id)) { summary.skipped_closed += 1; continue; } // closed since the index build
-          job.description_text = live ? live.get(job.job_id) || null : null;
-        } else if (needsDetail(job)) {
-          const d = await liveDetailJob(job);
-          if (d === 'closed') { summary.skipped_closed += 1; continue; }
-          if (d) {
-            job.description_text = d.description_text;
-            job.description_snippet = job.description_snippet || snippetOf(d.description_text);
-            // The detail names every location; the list only the primary one. The detail list replaces it
-            // when it contains it (so location filters still hold), else both are kept.
-            const keys = new Set(d.locations.map(normKey));
-            job.locations = d.locations.length && job.locations.every((l) => keys.has(normKey(l)))
-              ? d.locations : [...new Set([...job.locations, ...d.locations])];
-            job.country_codes = [...new Set([...job.country_codes, ...d.country_codes])].sort();
+    // Descriptions of earlier passes are not needed again; a long run must not keep them all.
+    if (boardCache.size > DELIVERY.cacheBoards) boardCache.clear();
+    if (detailCache.size > DELIVERY.cacheJobs) detailCache.clear();
+    if (pageCache.size > DELIVERY.cacheJobs) pageCache.clear();
+    try {
+      let i = 0;
+      while (i < matches.length && !stopped) {
+        if (!deadline.hasTimeFor(DELIVERY.stopReserveMs)) { cutForTime(); break; }
+        const batch = [];
+        let fetching = false;
+        while (i < matches.length && batch.length < opts.maxResults - summary.rows && !(fetching && batch.length >= DELIVERY.descriptionBatch)) {
+          const job = matches[i];
+          i += 1;
+          if (opts.maxPerCompany != null && (perCompany.get(job.company_board) || 0)
+            + batch.filter((b) => b.company_board === job.company_board).length >= opts.maxPerCompany) continue;
+          if (prechecked ? !delivered.has(job.job_id) : eligible(job)) { batch.push(job); fetching = fetching || needsFetch(job); }
+        }
+        if (!batch.length) break;
+        const boards = [...new Map(batch.filter(needsBoard).map((j) => [boardKey(j._board), j._board])).values()];
+        const blockJobs = batch.filter(needsBlock);
+        const fetches = Promise.all([
+          blockJobs.length ? blockDescriptions(blockJobs) : null,
+          mapLimit(boards, 8, (b) => liveBoard(b)),
+          readDetails(batch.filter(needsDetail)),
+          mapLimit(batch.filter(needsJobPage), WORKDAY.detailConcurrency, (j) => liveJobPage(j)),
+        ]);
+        // The fetches of this batch, or the moment the run must wrap up, whichever comes first.
+        let timer = null;
+        const left = (deadline.timeLeftMs ? deadline.timeLeftMs() : Infinity) - DELIVERY.stopReserveMs;
+        const first = !fetching || left === Infinity ? await fetches : await Promise.race([
+          fetches, new Promise((res) => { timer = setTimeout(() => res(NO_TIME), Math.max(0, left)); }),
+        ]);
+        clearTimeout(timer);
+        const late = first === NO_TIME; // some fetches are still under way: deliver the jobs before the first of them
+        if (late) fetches.catch(() => {});
+        const blockText = late ? null : first[0];
+        const inTime = (p) => !late || (p && settled.has(p));
+        for (const job of batch) {
+          if (stopped) break;
+          if (!deadline.hasTimeFor(DELIVERY.exitReserveMs)) { cutForTime(); break; }
+          if (needsBlock(job)) {
+            if (late) { cutForTime(); break; }
+            job.description_text = (blockText && blockText.get(job.job_id)) || null;
+          } else if (needsBoard(job)) {
+            if (!inTime(boardCache.get(boardKey(job._board)))) { cutForTime(); break; }
+            const live = await liveBoard(job._board);
+            if (live === NO_TIME) { cutForTime(); break; }
+            if (live && !live.has(job.job_id)) { summary.skipped_closed += 1; continue; } // closed since the index build
+            job.description_text = live ? live.get(job.job_id) || null : null;
+          } else if (needsDetail(job)) {
+            if (!inTime(detailCache.get(job.job_id))) { cutForTime(); break; }
+            const d = await liveDetailJob(job);
+            if (d === NO_TIME) { cutForTime(); break; }
+            if (d === 'closed') { summary.skipped_closed += 1; continue; }
+            if (d) {
+              job.description_text = d.description_text;
+              job.description_snippet = job.description_snippet || snippetOf(d.description_text);
+              // The detail names every location; the list only the primary one. The detail list replaces it
+              // when it contains it (so location filters still hold), else both are kept.
+              const keys = new Set(d.locations.map(normKey));
+              job.locations = d.locations.length && job.locations.every((l) => keys.has(normKey(l)))
+                ? d.locations : [...new Set([...job.locations, ...d.locations])];
+              job.country_codes = [...new Set([...job.country_codes, ...d.country_codes])].sort();
+            }
           }
+          let ready = job;
+          if (needsJobPage(job)) {
+            if (!inTime(pageCache.get(job.job_id))) { cutForTime(); break; }
+            const d = await liveJobPage(job);
+            if (d === NO_TIME) { cutForTime(); break; }
+            if (d === 'closed') { summary.skipped_closed += 1; continue; }
+            ready = mergeJobDetail(job, d);
+          }
+          const { kw, _board, d, ...out } = ready;
+          await emit(out);
         }
-        let ready = job;
-        if (needsJobPage(job)) {
-          const d = await liveJobPage(job);
-          if (d === 'closed') { summary.skipped_closed += 1; continue; }
-          ready = mergeJobDetail(job, d);
-        }
-        const { kw, _board, d, ...out } = ready;
-        await emit(out);
       }
+    } finally {
+      await flush(); // rows prepared so far reach the dataset also when the delivery stops or fails
     }
   }
 
@@ -1109,10 +1185,13 @@ export async function runFeed(opts, deps) {
   //    stops after the first bands that fill maxResults.
   const K = deps.topK || Math.min(3000, opts.maxResults * 3);
   const cmp = ranked ? rankCmp : newestCmp;
+  let lastScanMs = 0;
   async function collectAndDeliver(shardIdxs) {
     let boundary = null;
     let pass = 0;
     while (!stopped) {
+      // Another pass over the index takes about as long as the last one: not started when the run's timeout is nearer.
+      if (lastScanMs && !deadline.hasTimeFor(lastScanMs * 1.5 + DELIVERY.stopReserveMs)) { cutForTime(); return; }
       pass += 1;
       summary.ranking_passes += 1;
       const first = pass === 1;
@@ -1143,6 +1222,7 @@ export async function runFeed(opts, deps) {
       const list = top.sorted();
       const t1 = Date.now();
       summary.index_scan_ms += t1 - t0;
+      lastScanMs = Math.max(lastScanMs, t1 - t0);
       if (!list.length) return;
       await deliver(list, { prechecked: true });
       summary.delivery_ms += Date.now() - t1;
