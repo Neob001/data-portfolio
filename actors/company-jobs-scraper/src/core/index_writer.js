@@ -7,7 +7,7 @@ import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { gzipSync, brotliCompressSync, constants as Z } from 'node:zlib';
 import { join } from 'node:path';
-import { dedupeKey, dedupeLite, preferLite, boardKey, companyTitleKey, AGGREGATOR_SOURCES } from './transform.js';
+import { dedupeKey, dedupeLite, preferLite, boardKey, companyTitleKey, AGGREGATOR_SOURCES, STORED_DESCRIPTION_ATS } from './transform.js';
 import { companyKey } from './text.js';
 import { factorBoardKeywords, jobKeywordTokens, KW_MAX_CHARS } from './keywords.js';
 import { ageBand, bandWindow, AGE_BANDS, INDEX_FORMAT, SLIM_FIELDS, defaultApplyUrl } from './index_format.js';
@@ -22,6 +22,12 @@ export const SHARD_MAX_BYTES = 5 * 1024 * 1024; // hard cap per compressed shard
 // 4,000 jobs = ~18 MB of text, ~4 MB packed: ~30 files for 120,000 jobs (each file is one release-asset upload a night).
 export const AGG_DESC_BLOCK_JOBS = 4000;
 const AGG = new Set(AGGREGATOR_SOURCES);
+// Platforms on one shared host (transform.js STORED_DESCRIPTION_ATS): the descriptions of their jobs are stored next to
+// the shards too (manifest.desc), in blocks of at most this many jobs. A block holds jobs of ONE posted-date band (the
+// bands of the shards), in board order: a run delivers newest first, band by band, so each batch reads the few blocks of
+// its band and no block twice. A slim record's `d` is its block (index into manifest.desc[ats].files).
+export const STORED_DESC_BLOCK_JOBS = 2000;
+const STORED = new Set(STORED_DESCRIPTION_ATS);
 const RAW_CHUNK = { br: 32 * 1024 * 1024, gz: 16 * 1024 * 1024 }; // raw JSONL per shard before compression
 
 export function compress(buf, codec, quality = 11) {
@@ -93,6 +99,7 @@ export class IndexWriter {
     this.titles = new Set();
     this.companies = new Set(); // company keys (text.js companyKey) of every employer-board job
     this.agg = new Map(); // source -> { best: Map(dedupe key -> lite), raw: stream, jobs, fetched_at, meta }
+    this.stored = new Map(); // ats of STORED_DESCRIPTION_ATS -> { left_out, jobs, inBand: Map(band -> jobs), streams: [block temp files] }
   }
 
   /** Switch technology detection off for the rest of the build and remember why (once). */
@@ -115,6 +122,16 @@ export class IndexWriter {
   /** Add one board's normalized jobs (full output records incl. description_text / fetched_at). */
   async addBoard(board, companyName, jobs) {
     const bk = boardKey(board);
+    const stored = STORED.has(board.ats);
+    if (stored) {
+      // The description of such a job comes from the index and from nowhere else at run time: a job without one (its
+      // page was not read yet) waits outside the index until it has one.
+      const st = this.stored.get(board.ats) || this.stored.set(board.ats, { left_out: 0, jobs: 0, inBand: new Map(), blockOf: new Map(), streams: [] }).get(board.ats);
+      const all = jobs.length;
+      jobs = jobs.filter((j) => typeof j.description_text === 'string' && j.description_text.trim());
+      st.left_out += all - jobs.length;
+      if (all && !jobs.length) return; // nothing of this company can be delivered yet: no board entry either
+    }
     const { boardKw, jobKw } = factorBoardKeywords(jobs);
     this.boards.set(bk, {
       ats: board.ats, token: board.token, region: board.region || null, name: companyName || board.token,
@@ -159,7 +176,7 @@ export class IndexWriter {
           x = [ids.join('.'), job.description_text ? 1 : 0];
         } catch (e) { this.techFailed(e); x = undefined; }
       }
-      await writeLine(this.raw, JSON.stringify(x ? { bk, key, rec: slimRecord(job, jobKw[i]), x } : { bk, key, rec: slimRecord(job, jobKw[i]) }));
+      await writeLine(this.raw, JSON.stringify({ bk, key, rec: slimRecord(job, jobKw[i]), ...(x ? { x } : {}), ...(stored ? { text: job.description_text } : {}) }));
       this.rawJobs += 1;
     }
   }
@@ -288,6 +305,31 @@ export class IndexWriter {
     return out;
   }
 
+  /**
+   * Stored descriptions (STORED_DESCRIPTION_ATS) -> manifest.desc ({ ats: { jobs, block_jobs, bytes,
+   * left_out_no_description, files } }) or null when no board of such a platform was added. Files:
+   * desc/<ats>-<block>.jsonl.<ext>, [job_id, text] lines, one posted-date band per file.
+   */
+  async finishStored(ext) {
+    if (!this.stored.size) return null;
+    const out = {};
+    for (const [ats, st] of [...this.stored].sort((x, y) => x[0].localeCompare(y[0]))) {
+      const files = [];
+      let bytes = 0;
+      if (st.streams.length) await mkdir(join(this.outDir, 'desc'), { recursive: true });
+      for (let n = 0; n < st.streams.length; n += 1) {
+        await endStream(st.streams[n]);
+        const file = `desc/${ats}-${String(n).padStart(4, '0')}.jsonl.${ext}`;
+        const packed = compress(await readFile(join(this.tmpDir, `desc-${ats}-${n}.jsonl`)), this.codec, 9);
+        await writeFile(join(this.outDir, file), packed);
+        files.push(file);
+        bytes += packed.length;
+      }
+      out[ats] = { jobs: st.jobs, block_jobs: STORED_DESC_BLOCK_JOBS, bytes, left_out_no_description: st.left_out, files };
+    }
+    return out;
+  }
+
   /** Dedupe, group by (ATS, posted-date band), order by board, shard, compress, write manifest. */
   async finish() {
     await endStream(this.raw);
@@ -297,10 +339,27 @@ export class IndexWriter {
     let kept = 0;
     let tech = this.tech ? new TechAggregator() : null;
     for await (const line of readLines(join(this.tmpDir, 'raw.jsonl'))) {
-      const { bk, key, rec, x } = JSON.parse(line);
+      const { bk, key, rec, x, text } = JSON.parse(line);
       const entry = this.best.get(key);
       if (!entry || entry.lite.job_id !== rec.job_id || entry.done) continue;
       entry.done = true;
+      if (STORED.has(rec.ats)) {
+        // Kept rows only, in board order: the description goes to a block of its posted-date band, the row remembers
+        // which one.
+        const st = this.stored.get(rec.ats);
+        const band = ageBand(rec.posted_at, builtAtMs);
+        const n = st.inBand.get(band) || 0;
+        st.inBand.set(band, n + 1);
+        st.jobs += 1;
+        const key = `${band}/${Math.floor(n / STORED_DESC_BLOCK_JOBS)}`;
+        if (!st.blockOf.has(key)) {
+          st.blockOf.set(key, st.streams.length);
+          st.streams.push(createWriteStream(join(this.tmpDir, `desc-${rec.ats}-${st.streams.length}.jsonl`)));
+        }
+        const block = st.blockOf.get(key);
+        await writeLine(st.streams[block], JSON.stringify([rec.job_id, text]));
+        rec.d = block;
+      }
       if (tech) {
         try { tech.add(bk, rec, x); } catch (e) { this.techFailed(e); tech = null; }
       }
@@ -320,6 +379,7 @@ export class IndexWriter {
     const atsCounts = {};
     let totalBytes = 0;
     const ext = this.codec === 'gz' ? 'gz' : 'br';
+    const desc = await this.finishStored(ext);
     const order = [...groups.keys()].map((k) => k.split('|')).map(([ats, band]) => [ats, Number(band)])
       .sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
     for (const [ats, band] of order) {
@@ -417,6 +477,10 @@ export class IndexWriter {
     if (agg) {
       manifest.agg = agg;
       manifest.bytes += Object.values(agg).reduce((n, x) => n + x.bytes, 0);
+    }
+    if (desc) {
+      manifest.desc = desc;
+      manifest.bytes += Object.values(desc).reduce((n, x) => n + x.bytes, 0);
     }
     if (this.techError) manifest.companies_tech_stats = { error: this.techError };
     await writeFile(join(this.outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 1)}\n`);

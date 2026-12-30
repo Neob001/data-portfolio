@@ -161,6 +161,36 @@ class PublishTest(unittest.TestCase):
         self.assertFalse(any("-agg-" in n for n in gh.names()))
         self.assertTrue(any(n.startswith(b2) for n in gh.names()))
 
+    def test_stored_description_files_are_published_kept_one_cycle_and_then_removed(self):
+        def add_desc(d, n=3):
+            m = json.load(open(os.path.join(d, "manifest.json")))
+            os.makedirs(os.path.join(d, "desc"), exist_ok=True)
+            m["desc"] = {"paylocity": {"jobs": 5, "block_jobs": 2000, "files": [f"desc/paylocity-{i:04d}.jsonl.br" for i in range(n)]}}
+            for i, f in enumerate(m["desc"]["paylocity"]["files"]):
+                open(os.path.join(d, f), "wb").write(b"text-%d" % i)
+            json.dump(m, open(os.path.join(d, "manifest.json"), "w"))
+            return d
+        gh = FakeGitHub(legacy_release())
+        b1 = pr.publish(gh, add_desc(add_agg(build_dir("2026-12-05T03:00:00.000Z"))), log=lambda *_: None)
+        live = self.live(gh)
+        files = live["desc"]["paylocity"]["files"]
+        self.assertEqual(files, [f"{b1}-desc-paylocity-{i}.jsonl.br" for i in range(3)])
+        # each published file is the block the manifest entry stood for, in order
+        self.assertEqual([gh.by_name(f)["data"] for f in files], [b"text-0", b"text-1", b"text-2"])
+        self.assertEqual(live["desc"]["paylocity"]["jobs"], 5)
+        # the aggregator files next to them are untouched by the new names
+        self.assertEqual(live["agg"]["himalayas"]["desc"], [f"{b1}-agg-himalayas-desc-{i}.jsonl.br" for i in range(3)])
+        # the manifest goes live only after its description files are there: the files of the new build are kept
+        b2 = pr.publish(gh, add_desc(build_dir("2026-12-06T03:00:00.000Z"), n=2), log=lambda *_: None)
+        self.assertEqual(self.live(gh)["desc"]["paylocity"]["files"], [f"{b2}-desc-paylocity-{i}.jsonl.br" for i in range(2)])
+        self.assertIn(f"{b1}-desc-paylocity-2.jsonl.br", gh.names())  # the previous build's files stay one cycle
+        pr.publish(gh, build_dir("2026-12-07T03:00:00.000Z"), log=lambda *_: None)
+        self.assertNotIn("desc", self.live(gh))
+        self.assertFalse(any(n.startswith(b1) for n in gh.names()))
+        self.assertIn(f"{b2}-desc-paylocity-0.jsonl.br", gh.names())
+        pr.publish(gh, build_dir("2026-12-08T03:00:00.000Z"), log=lambda *_: None)
+        self.assertFalse(any("-desc-paylocity-" in n for n in gh.names()))
+
     def test_build_id(self):
         self.assertEqual(pr.build_id({"built_at": "2026-10-09T03:18:07.165Z"}), "b20261009T031807")
 

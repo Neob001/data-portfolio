@@ -13,6 +13,12 @@ export const DETAIL_ATS = ['workday', 'oracle'];
 // Platforms whose list is an HTML page without descriptions: the description (and posting date) is on each job's own
 // page, as schema.org JobPosting data (parseJobPage). A delivered job without one gets its page read.
 export const JOB_PAGE_ATS = ['jazzhr', 'paylocity'];
+// Platforms whose descriptions are stored with the index when it is built (manifest.desc, see index_format.js), so an
+// Actor run that delivers their jobs from the index asks the platform nothing: every company of theirs sits on ONE
+// shared host, and one request per delivered job, by every user's run, would all land there. A job of theirs enters
+// the index only once its page was read (index_writer.js addBoard). Live mode (a company the user names) still reads
+// that company's list and job pages, paced and bounded as before.
+export const STORED_DESCRIPTION_ATS = ['paylocity'];
 // Job boards read through their own public API (not an employer's ATS board). Their jobs live in a separate part of
 // the index (manifest.agg, see index_format.js) that only Actors opting in read; ATS_LIST stays employer boards only.
 export const AGGREGATOR_SOURCES = ['himalayas'];

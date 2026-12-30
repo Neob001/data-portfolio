@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync, brotliDecompressSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { planHosted, isPaylocityUrl, PAYLOCITY_URL, getText } from '../build_index.mjs';
 
 const run = promisify(execFile);
@@ -36,6 +37,9 @@ async function night(dir, boards, mode, ...flags) {
     state: existsSync(state) ? gunzipSync(readFileSync(state)).toString('utf8') : null,
   };
 }
+/** job_id -> text of every description block of a built index (manifest.desc.paylocity). */
+const blockTexts = (dir, manifest) => new Map((manifest.desc?.paylocity?.files || []).flatMap((f) => brotliDecompressSync(readFileSync(join(dir, 'idx', f))).toString('utf8')
+  .split('\n').filter(Boolean).map((l) => JSON.parse(l))));
 const fresh = () => mkdtempSync(join(tmpdir(), 'paylocity-build-'));
 const build = (boards, mode, ...flags) => night(fresh(), boards, mode, ...flags);
 const jobsOf = (r) => r.emitted.split('\n').filter((l) => l.includes('"board"')).flatMap((l) => JSON.parse(l).jobs);
@@ -59,20 +63,26 @@ describe('Paylocity in the nightly build', { concurrency: 16 }, () => {
     const dir = fresh();
     const tok = guid(1);
     const job = { job_id: `paylocity:${tok}:1`, ats: 'paylocity', title: 'Engineer', company_name: 'Acme', company_board: tok, job_url: `${HOST}/Recruiting/Jobs/Details/1`,
-      apply_url: `${HOST}/Recruiting/Jobs/Details/1`, locations: [], country_codes: [], fetched_at: new Date().toISOString() };
-    writeFileSync(join(dir, 'from.gz'), gzipSync(`${JSON.stringify({ board: { ats: 'paylocity', token: tok }, name: 'Acme', jobs: [job] })}\n${JSON.stringify({ _end: true, built_at: new Date().toISOString(), ats: ['paylocity'], boards: 1, jobs: 1 })}\n`));
+      apply_url: `${HOST}/Recruiting/Jobs/Details/1`, locations: [], country_codes: [], fetched_at: new Date().toISOString(), description_text: 'The whole text of job 1.' };
+    // (a second job whose page was not read yet: it has no text, and so no place in the index)
+    const waiting = { ...job, job_id: `paylocity:${tok}:2`, title: 'Analyst', job_url: `${HOST}/Recruiting/Jobs/Details/2`, apply_url: `${HOST}/Recruiting/Jobs/Details/2`, description_text: null };
+    writeFileSync(join(dir, 'from.gz'), gzipSync(`${JSON.stringify({ board: { ats: 'paylocity', token: tok }, name: 'Acme', jobs: [job, waiting] })}\n${JSON.stringify({ _end: true, built_at: new Date().toISOString(), ats: ['paylocity'], boards: 1, jobs: 1 })}\n`));
     const off = await night(dir, [], 'ok', '--boards-from', join(dir, 'from.gz'), '--boards-from-min-boards', '1');
     assert.equal(off.manifest.jobs, 0);
     assert.deepEqual(off.requests, []);
     const on = await night(dir, [], 'ok', '--boards-from', join(dir, 'from.gz'), '--boards-from-min-boards', '1', '--paylocity');
     assert.deepEqual([on.manifest.jobs, on.requests], [1, []], 'with the flag the file\'s rows are taken (the second daily build), still without a request');
+    assert.deepEqual([on.manifest.desc.paylocity.jobs, on.manifest.desc.paylocity.left_out_no_description, on.manifest.desc.paylocity.files.length], [1, 1, 1], 'the text travels with the file into the second build\'s index');
+    assert.deepEqual(blockTexts(dir, on.manifest), new Map([[job.job_id, job.description_text]]));
   });
 
   it('with --paylocity: robots.txt once, each list, each job page once; one request a second; no redirect followed; no personal field kept', async () => {
     const dir = fresh();
     // --paylocity-gap-ms below 1000 is not taken: one request start per second at most.
     const r = await night(dir, [company(1), company(2)], 'ok', '--paylocity', '--paylocity-max-details', '2', '--paylocity-gap-ms', '50');
-    assert.deepEqual([r.manifest.jobs_before_dedupe, r.manifest.ats_counts.paylocity], [10, 5], '(the two fake companies list the same five jobs: the index keeps each once)');
+    // Two job pages per company tonight: those four jobs are in the index, the other six wait until their page is read.
+    assert.deepEqual([r.manifest.jobs_before_dedupe, r.manifest.ats_counts.paylocity], [4, 2], '(the two fake companies list the same five jobs: the index keeps each once)');
+    assert.deepEqual([r.manifest.desc.paylocity.jobs, r.manifest.desc.paylocity.left_out_no_description, r.report.stored_descriptions.paylocity.left_out_no_description], [2, 6, 6]);
     assert.equal(r.requests[0], `manual ${HOST}/robots.txt`, 'robots.txt before anything else, and only once');
     assert.deepEqual(paths(r).sort(), ['/job', '/job', '/job', '/job', '/list', '/list', '/robots.txt']);
     assert.deepEqual(paths(r).slice(0, 3), ['/robots.txt', '/list', '/list'], 'the lists first, job pages after them');
@@ -98,10 +108,12 @@ describe('Paylocity in the nightly build', { concurrency: 16 }, () => {
     const pagesOf = (x) => new Set(x.requests.filter((l) => l.includes('/Details/')));
     assert.deepEqual([pagesOf(r).size, pagesOf(r2).size, [...pagesOf(r2)].filter((l) => pagesOf(r).has(l))], [2, 2, []], 'the second night asks two other job pages (both fake companies list the same job numbers)');
     assert.equal(jobsOf(r2).filter((j) => j.description_text).length, 8);
+    assert.deepEqual([r2.manifest.jobs_before_dedupe, r2.manifest.ats_counts.paylocity, r2.manifest.desc.paylocity.left_out_no_description], [8, 4, 2]);
     // A night on which the lists fail: last night's jobs are carried over with their text; after five failures in a
     // row the queue ends (here two companies: both fail, one repeat each at most).
     const r3 = await night(dir, [company(1), company(2)], 'list503', '--paylocity');
-    assert.equal(r3.manifest.jobs_before_dedupe, 10);
+    assert.equal(r3.manifest.jobs_before_dedupe, 8, 'the eight jobs whose page was read, with their text');
+    assert.equal(blockTexts(dir, r3.manifest).size, 4);
     assert.deepEqual([r3.report.hosted.paylocity.carried_boards, r3.report.hosted.paylocity.carried_jobs, r3.report.by_ats.paylocity.failed], [2, 10, 2]);
     assert.equal(jobsOf(r3).filter((j) => j.description_text).length, 8);
     assert.ok(r3.requests.filter((l) => l.includes('/jobs/All/')).length <= 4, 'one repeat at most for a request that failed with 5xx');
@@ -136,7 +148,7 @@ describe('Paylocity in the nightly build', { concurrency: 16 }, () => {
   it('a list answers HTTP 429: not repeated, no further request, last night\'s lists are carried', async () => {
     const dir = fresh();
     const boards = Array.from({ length: 6 }, (_, i) => company(i + 1));
-    const first = await night(dir, boards.slice(0, 2), 'ok', '--paylocity', '--paylocity-max-details', '0');
+    const first = await night(dir, boards.slice(0, 2), 'ok', '--paylocity');
     assert.equal(first.manifest.jobs_before_dedupe, 10);
     const r = await night(dir, boards, 'list429', '--paylocity');
     assert.deepEqual(paths(r), ['/robots.txt', '/list'], 'the refused list is not asked again and no other company is asked');
@@ -149,7 +161,8 @@ describe('Paylocity in the nightly build', { concurrency: 16 }, () => {
     it(`a job page answers HTTP ${status}: no further request that night, the lists stand`, async () => {
       const r = await build([company(1), company(2), company(3)], `pages${status}`, '--paylocity');
       assert.deepEqual(paths(r), ['/robots.txt', '/list', '/list', '/list', '/job'], 'one job page asked, then none');
-      assert.equal(r.manifest.jobs_before_dedupe, 15, 'the lists are in the index, without page data');
+      assert.deepEqual([r.manifest.jobs, r.manifest.desc.paylocity.left_out_no_description, r.report.hosted.paylocity.cache.boards], [0, 15, 3],
+        'the lists are kept for the next night; without their pages the jobs are not in the index yet');
       assert.ok(jobsOf(r).every((j) => j.description_text === null && j.posted_at));
       assert.equal(r.report.by_ats.paylocity.stopped_refused_pages, true);
     });
@@ -184,7 +197,7 @@ describe('Paylocity in the nightly build', { concurrency: 16 }, () => {
   it('a rate-limit ban recorded by validation: no request at all that night, last night\'s lists are carried', async () => {
     const dir = fresh();
     const boards = [company(1), company(2), company(3)];
-    await night(dir, boards.slice(0, 2), 'ok', '--paylocity', '--paylocity-max-details', '0');
+    await night(dir, boards.slice(0, 2), 'ok', '--paylocity');
     writeFileSync(join(dir, 'bans.json'), JSON.stringify({ paylocity: Date.now() / 1000 + 3600 }));
     const r = await night(dir, boards, 'ok', '--paylocity', '--bans', join(dir, 'bans.json'));
     assert.deepEqual(r.requests, []);
@@ -193,6 +206,78 @@ describe('Paylocity in the nightly build', { concurrency: 16 }, () => {
     writeFileSync(join(dir, 'bans.json'), JSON.stringify({ paylocity: Date.now() / 1000 - 60 }));
     const after = await night(dir, boards, 'ok', '--paylocity', '--bans', join(dir, 'bans.json'), '--paylocity-max-details', '0');
     assert.deepEqual(paths(after), ['/robots.txt', '/list', '/list', '/list']);
+  });
+
+  it('descriptions: the whole text is kept between nights and stored next to the shards; an Actor run reads it there and asks Paylocity nothing', async () => {
+    const dir = fresh();
+    const r = await night(dir, [company(1), company(2)], 'ok', '--paylocity');
+    assert.deepEqual([r.manifest.ats_counts.paylocity, r.manifest.desc.paylocity.jobs, r.manifest.desc.paylocity.left_out_no_description], [5, 5, 0]);
+    const texts = blockTexts(dir, r.manifest);
+    assert.equal(texts.size, 5);
+    for (const [id, text] of texts) {
+      assert.ok(text.length > 2500 && text.includes(`ENDMARK${id.split(':')[2]}.`), `${id}: the text is whole (${text.length} characters)`);
+      assert.doesNotMatch(text, /zyxwina|testperson|555.?0147/i, 'contact details are taken out before the text is stored');
+    }
+    const state = JSON.parse(r.state);
+    const kept = Object.entries(state.details);
+    assert.equal(kept.length, 10);
+    assert.ok(kept.every(([id, d]) => d.full === 1 && d.description_text.includes(`ENDMARK${id.split(':')[2]}.`)), 'the state file keeps the whole text, marked as such');
+    assert.ok([...texts].every(([id, text]) => state.details[id].description_text === text));
+    // The Actor on this index: any request would throw. (As shipped the platform is not a valid `ats` name.)
+    const { runFeed, streamShardLines } = await import('../../../actors/ats-jobs-feed/src/core/feed.js');
+    const { normalizeInput } = await import('../../../actors/ats-jobs-feed/src/core/filters.js');
+    assert.throws(() => normalizeInput({ ats: ['paylocity'] }), /Unknown ATS "paylocity"/);
+    const asked = [];
+    const no = async (u) => { asked.push(u); throw new Error(`asked ${u}`); };
+    const rows = [];
+    const summary = await runFeed(normalizeInput({ maxResults: 50 }), { pushData: async (x) => { rows.push(...[].concat(x)); }, charge: async () => ({}), fetchText: no, fetchJson: no,
+      indexBaseUrl: pathToFileURL(join(dir, 'idx')).href, streamShardLines, robotsCache: new Map() });
+    assert.deepEqual([rows.length, summary.descriptions_unavailable, summary.description_jobs_fetched, asked], [5, 0, 0, []]);
+    assert.ok(rows.every((x) => x.ats === 'paylocity' && x.description_status === 'included' && x.description_text === texts.get(x.job_id)));
+    // The next night reads no job page again, and the index holds the same texts.
+    const r2 = await night(dir, [company(1), company(2)], 'ok', '--paylocity');
+    assert.deepEqual(paths(r2), ['/robots.txt', '/list', '/list']);
+    assert.deepEqual(blockTexts(dir, r2.manifest), texts);
+  });
+
+  it('a job-page entry kept with a cut description (written before descriptions were stored) is read again, not delivered cut', async () => {
+    const dir = fresh();
+    await night(dir, [company(1)], 'ok', '--paylocity');
+    const file = join(dir, 'hosted', 'paylocity.json.gz');
+    const state = JSON.parse(gunzipSync(readFileSync(file)).toString('utf8'));
+    for (const d of Object.values(state.details)) { delete d.full; d.description_text = d.description_text.slice(0, 1500); }
+    writeFileSync(file, gzipSync(JSON.stringify(state)));
+    // A night without job pages: the cut texts are not taken into the index.
+    const r0 = await night(dir, [company(1)], 'ok', '--paylocity', '--paylocity-max-details', '0');
+    assert.deepEqual([paths(r0), r0.manifest.jobs, r0.manifest.desc.paylocity.left_out_no_description], [['/robots.txt', '/list'], 0, 5]);
+    // Nor on a night whose list fails and last night's jobs are carried over.
+    const rf = await night(dir, [company(1)], 'list503', '--paylocity');
+    assert.deepEqual([rf.manifest.jobs, rf.report.hosted.paylocity.carried_jobs, rf.manifest.desc.paylocity.left_out_no_description], [0, 5, 5]);
+    // The next night with job pages reads all five again.
+    const r = await night(dir, [company(1)], 'ok', '--paylocity');
+    assert.deepEqual(paths(r), ['/robots.txt', '/list', ...Array(5).fill('/job')]);
+    const texts = blockTexts(dir, r.manifest);
+    assert.equal(texts.size, 5);
+    assert.ok([...texts].every(([id, t]) => t.includes(`ENDMARK${id.split(':')[2]}.`)));
+  });
+
+  it('--paylocity-hold: lists and job pages are read and kept, nothing of Paylocity reaches the index or the carry file; the next night without it has everything', async () => {
+    const dir = fresh();
+    const off = await night(dir, [company(1), company(2)], 'ok', '--paylocity-hold');
+    assert.deepEqual([off.requests, off.state, off.report.paylocity_held], [[], null, null], 'the flag alone (without --paylocity) reads nothing');
+    const r = await night(dir, [company(1), company(2)], 'ok', '--paylocity', '--paylocity-hold');
+    assert.deepEqual(paths(r).sort(), [...Array(10).fill('/job'), '/list', '/list', '/robots.txt']);
+    assert.equal(r.manifest.jobs, 0);
+    assert.ok(!JSON.stringify(r.manifest).includes('paylocity'), 'no trace of the platform in the manifest');
+    assert.ok(!existsSync(join(dir, 'idx', 'desc')), 'no description file');
+    assert.ok(!r.emitted.includes('"board"'), 'nothing in the file the second daily build reads');
+    assert.deepEqual([r.report.paylocity_held, r.report.paylocity_limits.hold, r.report.stored_descriptions], [{ boards: 2, jobs: 10, with_description: 10 }, true, null]);
+    assert.deepEqual([r.report.hosted.paylocity.cache.boards, r.report.hosted.paylocity.cache.details], [2, 10]);
+    // Switched on: the first night needs no job page, every job comes with its text.
+    const on = await night(dir, [company(1), company(2)], 'ok', '--paylocity');
+    assert.deepEqual(paths(on), ['/robots.txt', '/list', '/list']);
+    assert.deepEqual([on.manifest.ats_counts.paylocity, on.manifest.desc.paylocity.jobs, on.manifest.desc.paylocity.left_out_no_description, on.report.paylocity_held], [5, 5, 0, null]);
+    assert.equal(blockTexts(dir, on.manifest).size, 5);
   });
 
   it('closed jobs (job page 302 to "job not found") leave the index', async () => {

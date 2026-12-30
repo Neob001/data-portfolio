@@ -60,7 +60,13 @@
 // 403 / 429) never repeated: the first one ends every Paylocity request of the build. Lists are read longest-unread
 // first inside --paylocity-list-budget-min; companies not reached keep their last list for --paylocity-carry-days. Job
 // pages (pass 2) are read once per job, at most --paylocity-max-details per company and night, inside
-// --paylocity-budget-min, and kept in state/hosted/paylocity.json.gz.
+// --paylocity-budget-min, and kept in state/hosted/paylocity.json.gz WITH the whole description: the index stores
+// Paylocity descriptions next to its shards (manifest.desc.paylocity), so an Actor run asks Paylocity nothing for a job
+// it delivers from the index. A job enters the index only once its page was read; until then it waits in the state
+// file (build_report.json: stored_descriptions.paylocity.left_out_no_description).
+// --paylocity-hold (with --paylocity): lists and job pages are read and kept in the state file as usual, but no
+// Paylocity row goes into the index or the --emit-boards file. For the first fill (about two weeks of nights) before
+// the platform is switched on in the Actors.
 // Zero-token, deterministic. Needs node >= 22; imports only node builtins and the Actor's src/.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { gzipSync, gunzipSync, createGzip, createGunzip } from 'node:zlib';
@@ -74,7 +80,7 @@ import { execFile } from 'node:child_process';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../actors/ats-jobs-feed/src');
 const { fetchBoard, compactDetail, readJobPages, WORKDAY } = await import(join(SRC, 'feed.js'));
-const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod, JOB_PAGE_ATS, PAYLOCITY_HOST } = await import(join(SRC, 'core/transform.js'));
+const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod, JOB_PAGE_ATS, PAYLOCITY_HOST, STORED_DESCRIPTION_ATS } = await import(join(SRC, 'core/transform.js'));
 const { robotsVerdict } = await import(join(SRC, 'core/robots.js'));
 const { IndexWriter } = await import(join(SRC, 'index_writer.js'));
 const { fetchJson, FetchError } = await import(join(SRC, 'lib/http.js'));
@@ -178,6 +184,7 @@ const { values: args } = parseArgs({
     'paylocity-max-details': { type: 'string', default: '10' }, // new job pages read per company per night
     'paylocity-carry-days': { type: 'string', default: '7' }, // a company not read tonight keeps its last list this long (0 = never carried)
     'paylocity-gap-ms': { type: 'string', default: '0' }, // between request starts; 0 = 1000, never below 1000
+    'paylocity-hold': { type: 'boolean', default: false }, // read and keep Paylocity in the state file, add none of it to the index
     bans: { type: 'string', default: join(HERE, 'state', 'bans.json') }, // rate-limit bans recorded by validate_boards.py (tests: a temp file)
     'hosted-state': { type: 'string', default: join(HERE, 'state', 'hosted') }, // JazzHR / Pinpoint / Paylocity state between nights (tests: a temp dir)
     // --boards-from takes several files, comma-separated (the second daily build: the Mac file + the platforms the
@@ -502,6 +509,15 @@ function pacer(gapMs) {
 // robots.txt rule R1 is unchanged: a board is never read until its host's robots.txt was read with a 2xx.
 // The queue stops for the night after `maxCooldowns` pauses in a row without one successful board, or at once when a host
 // asks for more than `stopRetryAfterMs` via Retry-After.
+const STORED_ATS = new Set(STORED_DESCRIPTION_ATS);
+/**
+ * What an earlier night kept of a job's page. A platform whose descriptions go into the index needs the whole text: an
+ * entry that holds a description cut to 1,500 characters (written before descriptions were stored) counts as not read.
+ */
+export const detailOf = (ats, details, id) => {
+  const d = details[id];
+  return d && STORED_ATS.has(ats) && d.description_text && !d.full ? undefined : d;
+};
 const PAYLOCITY_STOP_AFTER_FAILURES = 5; // companies in a row whose list gave an error: the queue ends for the night
 const RATE_LIMIT = { firstCooldownMs: 30000, maxCooldownMs: 300000, maxCooldowns: 16, maxGapMs: 2000, retriesPerBoard: 2,
   speedUpAfter: 50, stopRetryAfterMs: 600000, stopAfterRefusals: 20 };
@@ -734,6 +750,19 @@ async function main() {
       return add(board, name, jobs);
     };
   }
+  // --paylocity-hold: Paylocity is read and kept in the state file, and nothing of it reaches the index or the
+  // --emit-boards file (this wrapper sits in front of the one above).
+  const held = args.paylocity && args['paylocity-hold'] ? { boards: 0, jobs: 0, with_description: 0 } : null;
+  if (held) {
+    const add = writer.addBoard;
+    writer.addBoard = async (board, name, jobs, meta = null) => {
+      if (board?.ats !== 'paylocity') return add.call(writer, board, name, jobs, meta);
+      held.boards += 1;
+      held.jobs += jobs.length;
+      held.with_description += jobs.filter((j) => j.description_text).length;
+      return undefined;
+    };
+  }
   // --boards-from: one file after the other (read, add, free), so two large files are never in memory together.
   const fromFiles = [];
   const givenByFile = new Set();
@@ -804,7 +833,7 @@ async function main() {
     const ids = h.live?.get(String(b.token).toLowerCase()) || new Set();
     const listedThen = new Set(cached.sm || []);
     const jobs = cached.jobs.filter((j) => !h.live || ids.has(jazzId(j)) || !listedThen.has(jazzId(j)))
-      .map((j) => mergeJobDetail(j, h.state.details[j.job_id]));
+      .map((j) => mergeJobDetail(j, detailOf(a, h.state.details, j.job_id)));
     return { name: cached.name, jobs };
   };
   // Per-queue time budgets: no new board of that platform after this point (each runs in parallel with the others).
@@ -1022,7 +1051,7 @@ async function main() {
           // robots.txt is fetched once per host (shared cache across workers): count it for the board that needed it.
           const newHost = ROBOTS_ATS.has(ats) && !robotsCache.has(boardHost(board));
           const hs = hosted[ats]?.state;
-          const known = hs ? { get: (id) => hs.details[id] } : null;
+          const known = hs ? { get: (id) => detailOf(ats, hs.details, id) } : null;
           const r = await fetchBoard(board, HOSTED_ATS.has(ats)
             ? { fetchText: politeGetText, skipName: true, robotsCache, robotsAgent: ROBOTS_AGENT, feedTimeoutMs: 90000,
               maxDetails: 0, knownDetails: known } // job pages in pass 2, after every board's list
@@ -1169,7 +1198,7 @@ async function main() {
     // board is then added to the index, with or without new page data.
     const h = hosted[ats];
     const s = stats.by_ats[ats] || (stats.by_ats[ats] = { boards: 0, jobs: 0, failed: 0 });
-    const known = { get: (id) => h.state.details[id] };
+    const known = { get: (id) => detailOf(ats, h.state.details, id) };
     const items = [...h.pass2];
     for (const b of h.carry) {
       const c = carriedJobs(ats, b, { requireFresh: false });
@@ -1185,7 +1214,7 @@ async function main() {
         k += 1;
         let jobs = it.jobs;
         // Paylocity: no job page once a list (stopped) or a job page (pagesStopped) was refused or the lists kept failing.
-        if (Date.now() < pagesEndAt(ats) && !(ats === 'paylocity' && (pagesStopped || stopped)) && hostedCfg.maxDetails[ats] > 0 && jobs.some((j) => !(j.job_id in h.state.details))) {
+        if (Date.now() < pagesEndAt(ats) && !(ats === 'paylocity' && (pagesStopped || stopped)) && hostedCfg.maxDetails[ats] > 0 && jobs.some((j) => !detailOf(ats, h.state.details, j.job_id))) {
           try {
             const p = await readJobPages(it.board, jobs, { fetchText: politeGetText, robotsCache, robotsAgent: ROBOTS_AGENT,
               maxDetails: hostedCfg.maxDetails[ats], knownDetails: known, deadline });
@@ -1193,7 +1222,8 @@ async function main() {
             s.job_pages_read = (s.job_pages_read || 0) + p.details.size;
             s.job_pages_failed = (s.job_pages_failed || 0) + p.details_failed;
             s.jobs_closed_on_page = (s.jobs_closed_on_page || 0) + p.closed;
-            for (const [id, d] of p.details) h.state.details[id] = compactDetail(d, JOB_PAGE_ATS.includes(ats));
+            // Paylocity: the whole description is kept (`full`), it is what the index stores and the Actors deliver.
+            for (const [id, d] of p.details) h.state.details[id] = STORED_ATS.has(ats) ? { ...compactDetail(d, true, Infinity), full: 1 } : compactDetail(d, JOB_PAGE_ATS.includes(ats));
             if (ats === 'paylocity' && p.refused && !pagesStopped) {
               pagesStopped = true;
               s.job_pages_refused = (s.job_pages_refused || 0) + 1;
@@ -1252,7 +1282,12 @@ async function main() {
       keep_pages: wdCfg.keepPages, refusal_budget: wdCfg.refusalBudget, quick_repeat: wdCfg.quickRepeat },
     oracle_limits: args.oracle ? { max_jobs_per_site: orCfg.maxJobs, site_budget_s: orCfg.siteBudgetMs / 1000 } : null,
     paylocity_limits: args.paylocity ? { gap_ms: plCfg.gapMs, max_new_job_pages_per_company: hostedCfg.maxDetails.paylocity, carry_days: hostedCfg.carryDaysOf('paylocity'),
-      list_budget_min: (queueEndsAt.paylocity - t0) / 60000, queue_budget_min: (plCfg.endsAt - t0) / 60000 } : null,
+      list_budget_min: (queueEndsAt.paylocity - t0) / 60000, queue_budget_min: (plCfg.endsAt - t0) / 60000, hold: Boolean(held) } : null,
+    // --paylocity-hold: what was read and kept in the state file tonight without going into the index.
+    paylocity_held: held,
+    // Descriptions stored next to the shards (manifest.desc): jobs with a stored description, files, bytes, and the
+    // jobs left out of the index because their page was not read yet.
+    stored_descriptions: manifest.desc || null,
     queue_budget_min: Object.fromEntries(Object.entries(queueEndsAt).map(([a, at]) => [a, (at - t0) / 60000])),
     boards_skipped_budget_by_ats: stats.skipped_budget_by_ats || {},
     fetch_budget_min: fetchBudgetMin || null,

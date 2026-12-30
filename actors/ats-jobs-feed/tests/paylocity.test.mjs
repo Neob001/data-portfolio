@@ -4,8 +4,9 @@
 // every jobs Actor. No request leaves the machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { readFileSync, existsSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -14,9 +15,10 @@ import {
   ROBOTS_CHECKED_ATS, JOB_PAGE_ATS, DETAIL_ATS, SINGLE_HOST_ATS, parseJobPage, parseJobPostingLd, mergeJobDetail, paylocityToken, paylocityPageData,
   paylocityName, paylocityJobUrl, paylocityGone, isPaylocityJobPage, paylocityJobPageText, PAYLOCITY_HOST,
 } from '../src/core/transform.js';
-import { fetchBoard, runFeed, toOutput, EXTRA_FALLBACK_BOARDS, HOST_GAP_MS, compactDetail, streamShardLines, readJobPages, defaultFetchText } from '../src/core/feed.js';
+import { fetchBoard, runFeed, toOutput, EXTRA_FALLBACK_BOARDS, HOST_GAP_MS, HOSTED, compactDetail, streamShardLines, readJobPages, defaultFetchText } from '../src/core/feed.js';
 import { normalizeInput } from '../src/core/filters.js';
-import { IndexWriter } from '../src/core/index_writer.js';
+import { ageBand } from '../src/core/index_format.js';
+import { IndexWriter, STORED_DESC_BLOCK_JOBS } from '../src/core/index_writer.js';
 import { load, sink, assertMatchesSchema } from './helpers.mjs';
 
 // As shipped, no Actor accepts a Paylocity board from a user's input (first test). The other tests switch it on.
@@ -441,6 +443,19 @@ test('live mode: a Paylocity company -> schema-valid rows with descriptions, one
   assert.equal(r.calls.filter((u) => u === ROBOTS).length, 1);
 });
 
+test('live mode: a job the list read left without its page still gets it at delivery (only index rows use the stored text)', async () => {
+  const before = HOSTED.liveMaxDetails;
+  HOSTED.liveMaxDetails = 1; // the list read takes one job page; the others are read when their job is delivered
+  try {
+    const r = await live({ companyUrls: [LIST_URL(G.hca)] });
+    assert.deepEqual(r.rows.map((x) => x.job_id.split(':')[2]).sort(), ['4009998', '4099768', '4735133']);
+    assert.ok(r.rows.every((x) => x.description_status === 'included' && x.description_text));
+    assert.deepEqual([r.summary.description_jobs_fetched, r.summary.description_blocks_fetched, r.summary.skipped_closed >= 1], [2, 0, true]);
+  } finally {
+    HOSTED.liveMaxDetails = before;
+  }
+});
+
 test('live mode, pacing as shipped: request starts to the one host are at least a second apart', async () => {
   const n = net();
   const at = [];
@@ -466,46 +481,145 @@ test('live mode: once Paylocity refuses a request, the run asks it nothing more'
   }
 });
 
-test('index + search mode: list records in the index; delivery reads each job page, skips a closed one', async () => {
+test('index + search mode: descriptions are stored with the index, and a run asks Paylocity nothing', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'paylocity-index-'));
   try {
     const builtAt = new Date(NOW - 3600000);
     const n = net();
     const writer = await new IndexWriter(dir, { builtAt }).open();
-    const b = await fetchBoard(HCA, { fetchText: n.fetchText, now: () => builtAt, robotsCache: new Map(), skipName: true, maxDetails: 0 });
+    // As the nightly build does: the list, then the job pages. HCA: 3 of its 5 jobs have a page here (2 closed).
+    const b = await fetchBoard(HCA, { fetchText: n.fetchText, now: () => builtAt, robotsCache: new Map(), skipName: true, maxDetails: 10 });
+    assert.equal(b.jobs.length, 3);
+    assert.ok(b.jobs.every((j) => j.description_text));
     await writer.addBoard(HCA, b.company_name, b.jobs);
+    // A company whose job pages were not read yet: its jobs wait outside the index.
+    const c = await fetchBoard(COL, { fetchText: n.fetchText, now: () => builtAt, robotsCache: new Map(), skipName: true, maxDetails: 0 });
+    assert.ok(c.jobs.length > 0 && c.jobs.every((j) => !j.description_text));
+    await writer.addBoard(COL, c.company_name, c.jobs);
     const manifest = await writer.finish();
-    assert.equal(manifest.ats_counts.paylocity, 5);
-    const out = sink();
-    const s = net();
-    const summary = await runFeed(normalizeInput({ ats: ['paylocity'] }), {
-      ...out, indexBaseUrl: pathToFileURL(dir).href, now: () => NOW, hostGaps: {}, robotsCache: new Map(), fetchJson: s.fetchJson, fetchText: s.fetchText, streamShardLines,
-    });
-    assert.equal(summary.mode, 'search');
-    assert.deepEqual(out.rows.map((x) => x.job_id.split(':')[2]).sort(), ['4009998', '4099768', '4735133']);
-    assert.deepEqual([summary.skipped_closed, out.charges, summary.description_boards_fetched], [2, 3, 0]);
-    for (const x of out.rows) assertMatchesSchema(x);
-    assert.ok(out.rows.every((x) => x.description_text && x.posted_at && x.country_codes.join() === 'US'));
-    assert.ok(!s.calls.includes(apiUrlFor(HCA)), 'descriptions come from job pages, not a re-read of the list');
-    assert.equal(s.calls[0], ROBOTS, 'robots.txt before the first job page');
-    // Without descriptions nothing is read at all.
-    const quiet = net();
-    const out2 = sink();
-    await runFeed(normalizeInput({ ats: ['paylocity'], includeDescription: false }), {
-      ...out2, indexBaseUrl: pathToFileURL(dir).href, now: () => NOW, hostGaps: {}, robotsCache: new Map(), fetchJson: quiet.fetchJson, fetchText: quiet.fetchText, streamShardLines,
-    });
-    assert.deepEqual([out2.rows.length, quiet.calls], [5, []]);
-    for (const x of out2.rows) assertMatchesSchema(x);
-    // Delivery: a refused job page ends the reads of the platform for the run; the other rows come without text.
-    const out3 = sink();
-    const refused = net({ [paylocityJobUrl('4735133')]: () => ({ status: 429 }), [paylocityJobUrl('4099768')]: () => ({ status: 429 }), [paylocityJobUrl('4009998')]: () => ({ status: 429 }),
-      [paylocityJobUrl('3912105')]: () => ({ status: 429 }), [paylocityJobUrl('4512871')]: () => ({ status: 429 }) });
-    await runFeed(normalizeInput({ ats: ['paylocity'] }), {
-      ...out3, indexBaseUrl: pathToFileURL(dir).href, now: () => NOW, hostGaps: {}, robotsCache: new Map(), fetchJson: refused.fetchJson, fetchText: refused.fetchText, streamShardLines,
-    });
-    assert.equal(refused.calls.filter((u) => u !== ROBOTS).length, 1, 'one refused job page, then no further request');
-    assert.equal(out3.rows.length, 5);
-    assert.ok(out3.rows.every((x) => !x.description_text));
+    assert.equal(manifest.ats_counts.paylocity, 3);
+    assert.deepEqual([manifest.jobs, manifest.boards], [3, 1], 'no row and no directory entry for the company without job pages');
+    const d = manifest.desc.paylocity;
+    // One block per posted-date band the three jobs fall into.
+    const bands = new Set(b.jobs.map((j) => ageBand(j.posted_at, builtAt.getTime()))).size;
+    assert.deepEqual([d.jobs, d.left_out_no_description, d.files.length, d.block_jobs], [3, c.jobs.length, bands, STORED_DESC_BLOCK_JOBS]);
+    assert.ok(d.bytes > 0 && manifest.bytes > d.bytes);
+    // The blocks hold exactly the three jobs, text as read from the job pages.
+    const lines = [];
+    for (const f of d.files) for await (const l of streamShardLines(pathToFileURL(dir).href, f)) lines.push(JSON.parse(l));
+    assert.equal(lines.length, 3);
+    assert.deepEqual(new Map(lines), new Map(b.jobs.map((j) => [j.job_id, j.description_text])));
+
+    // A run with descriptions: every request to Paylocity (or anywhere) would throw here.
+    const asked = [];
+    const none = { fetchText: async (u) => { asked.push(u); throw new Error(`asked ${u}`); }, fetchJson: async (u) => { asked.push(u); throw new Error(`asked ${u}`); } };
+    const run = async (input, base = dir) => {
+      const out = sink();
+      const summary = await runFeed(normalizeInput(input), { ...out, indexBaseUrl: pathToFileURL(base).href, now: () => NOW, robotsCache: new Map(), ...none, streamShardLines });
+      return { ...out, summary };
+    };
+    const r = await run({ ats: ['paylocity'] });
+    assert.equal(r.summary.mode, 'search');
+    assert.deepEqual(r.rows.map((x) => x.job_id.split(':')[2]).sort(), ['4009998', '4099768', '4735133']);
+    assert.deepEqual([r.charges, r.summary.description_blocks_fetched, r.summary.description_jobs_fetched, r.summary.description_boards_fetched, r.summary.descriptions_unavailable], [3, bands, 0, 0, 0]);
+    for (const x of r.rows) assertMatchesSchema(x);
+    assert.ok(r.rows.every((x) => x.description_status === 'included' && x.posted_at && x.country_codes.join() === 'US' && !('d' in x)));
+    assert.deepEqual(new Map(r.rows.map((x) => [x.job_id, x.description_text])), new Map(b.jobs.map((j) => [j.job_id, j.description_text])), 'the text of the job pages, whole');
+    assert.deepEqual(asked, [], 'no request to Paylocity, not even robots.txt');
+    assert.deepEqual(r.summary.fetch_timing, {});
+    // All platforms, keyword in the description only: found and delivered from the index.
+    const word = b.jobs[0].description_text.match(/[A-Za-z]{9,}/)[0];
+    const k = await run({ keywords: [word], keywordScope: 'title_and_description' });
+    assert.ok(k.rows.length >= 1 && k.rows.every((x) => x.description_text.toLowerCase().includes(word.toLowerCase())));
+    // Without descriptions nothing is read at all, not even a block.
+    const q = await run({ ats: ['paylocity'], includeDescription: false });
+    assert.deepEqual([q.rows.length, q.summary.description_blocks_fetched, q.rows.every((x) => x.description_status === 'not_requested')], [3, 0, true]);
+    for (const x of q.rows) assertMatchesSchema(x);
+    // The block cannot be read (or the index was published without it): the rows come without description. The job
+    // pages are NOT read instead.
+    for (const f of d.files) await rm(join(dir, f));
+    const m = await run({ ats: ['paylocity'] });
+    assert.deepEqual([m.rows.length, m.charges, m.summary.descriptions_unavailable, m.summary.description_blocks_failed], [3, 3, 3, bands]);
+    assert.ok(m.rows.every((x) => x.description_text === null && x.description_status === 'unavailable'));
+    const bare = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    delete bare.desc;
+    await writeFile(join(dir, 'manifest.json'), JSON.stringify(bare));
+    const m2 = await run({ ats: ['paylocity'] });
+    assert.deepEqual([m2.rows.length, m2.summary.descriptions_unavailable, m2.summary.description_blocks_fetched], [3, 3, 0]);
+    assert.deepEqual(asked, [], 'still no request to Paylocity');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('index writer: stored descriptions go into blocks of one posted-date band; duplicates and jobs without text never get one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'paylocity-blocks-'));
+  try {
+    const builtAt = new Date(NOW - 3600000);
+    const writer = await new IndexWriter(dir, { builtAt }).open();
+    const mk = (g, i, over = {}) => ({ job_id: `paylocity:${g}:${i}`, ats: 'paylocity', title: `Role ${g.slice(0, 8)} ${i}`, company_name: `Co ${g.slice(0, 8)}`, company_board: g,
+      locations: ['Austin, TX'], country_codes: ['US'], remote: false, workplace_type: 'onsite', posted_at: new Date(NOW - 86400000 * 20).toISOString(),
+      job_url: paylocityJobUrl(i), apply_url: paylocityJobUrl(i), description_text: `Text of ${g.slice(0, 8)}/${i}. ${'word '.repeat(20)}`, description_snippet: `Text of ${i}`,
+      source_url: apiUrlFor({ ats: 'paylocity', token: g }), fetched_at: builtAt.toISOString(), ...over });
+    const guidOf = (n) => `${String(n).padStart(8, '0')}-14a7-4cc8-82ca-c4b9e08a5c91`;
+    // More than one block's worth of jobs posted 20 days ago (one band), 7 per company ...
+    const total = STORED_DESC_BLOCK_JOBS + 150;
+    let id = 1;
+    let added = 0;
+    for (let co = 1; added < total; co += 1) {
+      const jobs = Array.from({ length: Math.min(7, total - added) }, () => mk(guidOf(co), id++));
+      added += jobs.length;
+      // every 50th company also lists a job with a null text, a blank one and none: left out
+      if (co % 50 === 0) jobs.push(mk(guidOf(co), id++, { description_text: null }), mk(guidOf(co), id++, { description_text: '   ' }), mk(guidOf(co), id++, { description_text: undefined }));
+      // ... and every 40th one job from yesterday and one without a date (two other bands)
+      if (co % 40 === 0) jobs.push(mk(guidOf(co), id++, { posted_at: new Date(NOW - 86400000).toISOString() }), mk(guidOf(co), id++, { posted_at: null }));
+      await writer.addBoard({ ats: 'paylocity', token: guidOf(co) }, jobs[0].company_name, jobs);
+    }
+    // The same opening twice on one company's list (same title + place): the index keeps one row, the block one text.
+    const twin = guidOf(900000);
+    await writer.addBoard({ ats: 'paylocity', token: twin }, 'Twin', [mk(twin, 9000001, { title: 'Same' }), mk(twin, 9000002, { title: 'Same' })]);
+    // A company with nothing but jobs without text: no row, no directory entry.
+    const bare = guidOf(900001);
+    await writer.addBoard({ ats: 'paylocity', token: bare }, 'Bare', [mk(bare, 9000003, { description_text: null })]);
+    // Another platform's board is untouched: no block, no `d`, its jobs need no text to be listed.
+    await writer.addBoard({ ats: 'greenhouse', token: 'acme' }, 'Acme', [{ ...mk('x', 1), job_id: 'greenhouse:acme:1', ats: 'greenhouse', company_board: 'acme', company_name: 'Acme', description_text: null }]);
+    const manifest = await writer.finish();
+    const d = manifest.desc.paylocity;
+    assert.deepEqual(Object.keys(manifest.desc), ['paylocity']);
+    assert.equal(manifest.ats_counts.paylocity, d.jobs);
+    assert.ok(d.jobs > total + 1 && d.left_out_no_description >= 4 && (d.left_out_no_description - 1) % 3 === 0);
+    assert.deepEqual(d.files, [0, 1, 2, 3].map((n) => `desc/paylocity-000${n}.jsonl.br`), 'two blocks for the big band, one each for the two small ones');
+    const directory = JSON.parse(gunzipSync(readFileSync(join(dir, 'directory.json.gz'))).toString('utf8'));
+    assert.ok(!directory.some((row) => row[1] === bare) && directory.some((row) => row[1] === twin));
+    // Every row's `d` names the file that holds its text, each text once; a file holds one band, never more than a block.
+    const texts = [];
+    for (const f of d.files) {
+      const m = new Map();
+      for await (const l of streamShardLines(pathToFileURL(dir).href, f)) { const [jid, t] = JSON.parse(l); assert.ok(!m.has(jid)); m.set(jid, t); }
+      texts.push(m);
+    }
+    assert.equal(texts.reduce((n, m) => n + m.size, 0), d.jobs);
+    assert.ok(texts.every((m) => m.size <= STORED_DESC_BLOCK_JOBS) && texts.some((m) => m.size === STORED_DESC_BLOCK_JOBS));
+    let rows = 0;
+    const bandsOfBlock = new Map();
+    const blocksOfCompany = new Map();
+    for (const sh of manifest.shards) {
+      for await (const l of streamShardLines(pathToFileURL(dir).href, sh.file)) {
+        const rec = JSON.parse(l);
+        if (rec._boards) continue;
+        if (rec.ats !== 'paylocity') { assert.ok(!('d' in rec)); continue; }
+        rows += 1;
+        assert.ok(Number.isInteger(rec.d) && texts[rec.d].has(rec.job_id), `${rec.job_id}: d=${rec.d}`);
+        assert.match(texts[rec.d].get(rec.job_id), new RegExp(`^Text of ${rec.company_board.slice(0, 8)}/${rec.job_id.split(':')[2]}\\.`));
+        (bandsOfBlock.get(rec.d) || bandsOfBlock.set(rec.d, new Set()).get(rec.d)).add(sh.band);
+        const k = `${rec.company_board}/${sh.band}`;
+        (blocksOfCompany.get(k) || blocksOfCompany.set(k, new Set()).get(k)).add(rec.d);
+      }
+    }
+    assert.equal(rows, d.jobs);
+    assert.ok([...bandsOfBlock.values()].every((b) => b.size === 1), 'one posted-date band per block');
+    assert.ok([...blocksOfCompany.values()].filter((b) => b.size > 1).length <= 1, 'a company\'s jobs of a band share a block (one company at most sits on the edge)');
+    assert.ok(!texts.some((m) => m.has(`paylocity:${twin}:9000001`) && m.has(`paylocity:${twin}:9000002`)));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -13,7 +13,7 @@ import { createDeadline } from '../lib/deadline.js';
 import {
   parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseJobDetail, detailUrlFor, DETAIL_ATS, oracleListUrl, oracleParts, isOracleSiteNumber,
   boardHost, robotsPathsFor, personioEnglishUrl, teamtailorPageUrl, ROBOTS_CHECKED_ATS, jobPathsFor, parseJobPage,
-  mergeJobDetail, AGGREGATOR_SOURCES, JOB_PAGE_ATS, SINGLE_HOST_ATS, paylocityGone, isPaylocityJobPage,
+  mergeJobDetail, AGGREGATOR_SOURCES, JOB_PAGE_ATS, SINGLE_HOST_ATS, STORED_DESCRIPTION_ATS, paylocityGone, isPaylocityJobPage,
 } from './transform.js';
 import { selectShards, shardsForCompanies, INDEX_FORMAT, defaultApplyUrl, withAggregators } from './index_format.js';
 import { clean, snippetOf, normKey } from './text.js';
@@ -1062,16 +1062,22 @@ export async function runFeed(opts, deps) {
     return pageCache.get(job.job_id);
   }
   const rawFetchTextPaced = async (url, extra = {}) => bodyOf(await fetchText(url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs, ...extra }));
-  const needsJobPage = (job) => JOB_PAGE_ATS.includes(job.ats) && opts.includeDescription && !job.description_text;
   // ---- Aggregator sources: no employer board to re-read. Their descriptions are in the index, in blocks next to the
   // shards (manifest.agg[source].desc[job.d]); a batch reads each block it needs once and keeps only its own jobs.
+  // ---- Stored descriptions (STORED_DESCRIPTION_ATS, Paylocity): the same blocks, at manifest.desc[ats].files[job.d].
+  // A job of theirs that came from the index (job._board) is NEVER read from the platform in a run: every user's
+  // run would ask the one host all its companies share. Without its block (not published, unreadable) the job is
+  // delivered without description.
   const AGG = new Set(AGGREGATOR_SOURCES);
+  const STORED = new Set(STORED_DESCRIPTION_ATS);
   let aggIndex = null; // set once the index is open (search mode)
-  const needsBlock = (job) => opts.includeDescription && AGG.has(job.ats) && !job.description_text;
+  const fromStored = (job) => STORED.has(job.ats) && Boolean(job._board);
+  const needsBlock = (job) => opts.includeDescription && (AGG.has(job.ats) || fromStored(job)) && !job.description_text;
+  const needsJobPage = (job) => JOB_PAGE_ATS.includes(job.ats) && opts.includeDescription && !job.description_text && !fromStored(job);
   async function blockDescriptions(jobs) {
     const want = new Map(); // file -> Set(job_id)
     for (const job of jobs) {
-      const file = aggIndex?.manifest.agg?.[job.ats]?.desc?.[job.d];
+      const file = AGG.has(job.ats) ? aggIndex?.manifest.agg?.[job.ats]?.desc?.[job.d] : aggIndex?.manifest.desc?.[job.ats]?.files?.[job.d];
       if (file) (want.get(file) || want.set(file, new Set()).get(file)).add(job.job_id);
     }
     const found = new Map();

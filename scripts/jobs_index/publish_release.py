@@ -7,7 +7,8 @@ upload (~50 MB) manifest.json and the shards were missing and Actor runs failed 
   1. upload the new build under build-stamped names (<build>-shard-<n>.jsonl.br, <build>-directory.json.gz)
      next to the old assets;
      (plus <build>-build_report.json and <build>-companies_tech.json.gz when the build wrote them, and the
-     aggregator sources' <build>-agg-<source>-shard-<n> / -desc-<n> files);
+     aggregator sources' <build>-agg-<source>-shard-<n> / -desc-<n> files, and the stored descriptions'
+     <build>-desc-<ats>-<n> files);
   2. upload the new manifest as <build>-manifest.json, delete manifest.json, rename the new one to
      manifest.json (the only gap is between those two API calls);
   3. delete assets that belong to neither the new build nor the previous one, so runs that read
@@ -67,6 +68,13 @@ def stamped_manifest(manifest, bid):
                     item["file"] = name
                 else:
                     a[kind][i] = name
+    # Stored descriptions (manifest.desc, e.g. paylocity): the description blocks next to the shards, same lifecycle.
+    for ats, d in (m.get("desc") or {}).items():
+        for i, rel in enumerate(d.get("files") or []):
+            ext = rel.rsplit(".", 1)[-1]
+            name = f"{bid}-desc-{ats}-{i}.jsonl.{ext}"
+            files.append((name, rel, "application/gzip" if ext == "gz" else "application/octet-stream"))
+            d["files"][i] = name
     return m, files
 
 
@@ -80,6 +88,8 @@ def files_of(manifest):
             names.add(manifest[key])
     for a in (manifest.get("agg") or {}).values():
         names |= {s["file"] for s in a.get("shards") or []} | set(a.get("desc") or [])
+    for d in (manifest.get("desc") or {}).values():
+        names |= set(d.get("files") or [])
     return names
 
 
