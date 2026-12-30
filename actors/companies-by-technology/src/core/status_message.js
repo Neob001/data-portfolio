@@ -22,7 +22,8 @@ export const SCHEDULE_HINT = 'To get only new jobs each day: save this input as 
 export function finishedMessage({ rows, mode, usedFallback = false, fallbackReason = null, sinceLastRun = false, skippedSeen = 0, origin = null }) {
   // An incremental run with nothing new is the normal quiet day of a schedule: say so instead of "0 jobs".
   if (sinceLastRun && rows === 0 && skippedSeen > 0 && !usedFallback) {
-    return `No new jobs since the last run (${skippedSeen} matching jobs were delivered before). Nothing was charged.`;
+    // No count: the run scans only from the cursor's date on, so skippedSeen covers that last day, not all earlier deliveries.
+    return 'No new jobs since the last run. Nothing was charged.';
   }
   const why = fallbackReason === 'platform_not_indexed' ? 'platform not in the index yet' : 'index unreachable';
   const base = `${rows} jobs delivered (${mode}${usedFallback ? `, ${why} - live fallback` : ''})`;

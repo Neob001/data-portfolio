@@ -35,7 +35,7 @@ test('the fallback wording is unchanged', () => {
 test('an incremental run with nothing new says so and that nothing was charged', () => {
   for (const origin of ['SCHEDULER', 'WEB', 'API', null]) {
     assert.equal(finishedMessage({ rows: 0, mode: 'index', sinceLastRun: true, skippedSeen: 37, origin }),
-      'No new jobs since the last run (37 matching jobs were delivered before). Nothing was charged.');
+      'No new jobs since the last run. Nothing was charged.');
   }
 });
 
@@ -45,6 +45,12 @@ test('the quiet-day wording needs sinceLastRun, zero rows, earlier deliveries an
   assert.equal(finishedMessage({ rows: 3, mode: 'index', sinceLastRun: true, skippedSeen: 37 }), '3 jobs delivered (index)');
   assert.equal(finishedMessage({ rows: 0, mode: 'live', sinceLastRun: true, skippedSeen: 37, usedFallback: true }),
     '0 jobs delivered (live, index unreachable - live fallback)');
+});
+
+test('the quiet-day message carries no count (skippedSeen covers only the cursor date)', () => {
+  for (const skippedSeen of [1, 15, 20000]) {
+    assert.doesNotMatch(finishedMessage({ rows: 0, mode: 'search', sinceLastRun: true, skippedSeen }), /\d/);
+  }
 });
 
 test('the hint names an input that exists and stays short', () => {
