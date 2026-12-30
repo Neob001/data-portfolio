@@ -13,7 +13,7 @@ import { createDeadline } from '../lib/deadline.js';
 import {
   parseBoard, apiUrlFor, boardUrlFor, boardKey, dedupeJobs, atsOfUrl, parseJobDetail, detailUrlFor, DETAIL_ATS, oracleListUrl, oracleParts, isOracleSiteNumber,
   boardHost, robotsPathsFor, personioEnglishUrl, teamtailorPageUrl, ROBOTS_CHECKED_ATS, jobPathsFor, parseJobPage,
-  mergeJobDetail, AGGREGATOR_SOURCES,
+  mergeJobDetail, AGGREGATOR_SOURCES, JOB_PAGE_ATS, SINGLE_HOST_ATS, paylocityGone, isPaylocityJobPage,
 } from './transform.js';
 import { selectShards, shardsForCompanies, INDEX_FORMAT, defaultApplyUrl, withAggregators } from './index_format.js';
 import { clean, snippetOf, normKey } from './text.js';
@@ -246,18 +246,21 @@ export function runTimeoutMessage(rows, maxResults) {
 const NO_TIME = Symbol('no_time');
 
 /**
- * GET a text resource (pages, robots.txt, XML/RSS feeds). opts: { accept, meta, timeoutMs = 15000, retries = 0 }.
+ * GET a text resource (pages, robots.txt, XML/RSS feeds). opts: { accept, meta, timeoutMs = 15000, retries = 0, retryRefused = true, noRedirect }.
  * 429 / 5xx / network errors are retried with backoff; other HTTP errors throw at once (FetchError with
  * .status). meta: true -> { status, text, contentType } (robots.txt needs the content type), else the text.
+ * retryRefused: false -> an HTTP 429 throws at once like a 403 (Paylocity: a refused request is never repeated).
+ * noRedirect: a redirect is not followed and counts as an HTTP error with its status and .location (Paylocity sends a
+ * job or company that is gone to its "job not found" page; nothing but the addresses we name is ever requested).
  */
-export async function defaultFetchText(url, { accept = null, meta = false, timeoutMs = 15000, retries = 0 } = {}) {
+export async function defaultFetchText(url, { accept = null, meta = false, timeoutMs = 15000, retries = 0, retryRefused = true, noRedirect = false } = {}) {
   let last;
   for (let a = 0; a <= retries; a += 1) {
     if (a) await new Promise((r) => setTimeout(r, 1000 * 2 ** (a - 1)));
     let res;
     try {
       res = await fetch(url, {
-        headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: noRedirect ? 'manual' : 'follow', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
@@ -266,7 +269,13 @@ export async function defaultFetchText(url, { accept = null, meta = false, timeo
     }
     if (res.status === 429 || res.status >= 500) {
       last = new FetchError(`HTTP ${res.status} at ${url}`, res.status === 429 ? 'blocked' : 'site_down', res.status);
+      if (res.status === 429 && !retryRefused) throw last;
       continue;
+    }
+    if (res.status >= 300 && res.status < 400) {
+      // Only with noRedirect (a followed redirect never ends here): the address it points to is reported, not requested.
+      const location = res.headers.get('location') || '';
+      throw Object.assign(new FetchError(`HTTP ${res.status} at ${url} (redirect to ${location.slice(0, 200) || '?'}, not followed)`, 'http_error', res.status), { location });
     }
     if (!res.ok) throw new FetchError(`HTTP ${res.status} at ${url}`, res.status === 403 ? 'blocked' : 'http_error', res.status);
     const text = await res.text();
@@ -322,9 +331,9 @@ export function personioNameFromPage(html) {
 const ROBOTS_CACHE = new Map(); // host -> Promise<{ status, text, contentType? } | { error }>
 
 /** GET /robots.txt with Accept: text/plain (asked for text/html, Workday hosts answer with their HTML app). */
-async function fetchRobots(url, fetchText) {
+async function fetchRobots(url, fetchText, extra = {}) {
   try {
-    const r = await fetchText(url, { accept: 'text/plain', meta: true, retries: 1, timeoutMs: 15000 });
+    const r = await fetchText(url, { accept: 'text/plain', meta: true, retries: 1, timeoutMs: 15000, ...extra });
     return typeof r === 'string' ? { status: 200, text: r } : { status: r.status ?? 200, text: r.text ?? '', contentType: r.contentType ?? null };
   } catch (e) {
     return e?.status ? { status: e.status, text: '' } : { error: e?.message || 'unreachable' };
@@ -337,9 +346,12 @@ async function fetchRobots(url, fetchText) {
  * request to that host; one robots.txt fetch per host per process (cache). Only a text/plain robots.txt
  * that allows every path counts as permission (robots.js robotsVerdict).
  */
+/** Request options of a platform on one shared host (SINGLE_HOST_ATS): a refused request is never repeated, no redirect is followed. */
+const hostedOpts = (ats) => (SINGLE_HOST_ATS.includes(ats) ? { retryRefused: false, noRedirect: true } : {});
+
 export async function boardRobots(board, { fetchText = defaultFetchText, cache = ROBOTS_CACHE, agent = ROBOTS_AGENT } = {}) {
   const host = boardHost(board);
-  if (!cache.has(host)) cache.set(host, fetchRobots(`https://${host}/robots.txt`, fetchText));
+  if (!cache.has(host)) cache.set(host, fetchRobots(`https://${host}/robots.txt`, fetchText, hostedOpts(board.ats)));
   const pending = cache.get(host);
   const fetched = await pending;
   const verdict = robotsVerdict(fetched, agent, robotsPathsFor(board));
@@ -510,6 +522,7 @@ const FEED_ACCEPT = {
   teamtailor: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1',
   jazzhr: 'text/html, */*;q=0.1',
   pinpoint: 'application/json, */*;q=0.1',
+  paylocity: 'text/html, */*;q=0.1',
 };
 
 /** Pinpoint career page -> company name from og:title "Careers at X" or <title> "Jobs at X | ...", else null. */
@@ -537,7 +550,10 @@ export function compactDetail(d, keepDescription, maxChars = 1500) {
  * (knownDetails: Map-like job_id -> detail, read on an earlier night) need no request; at most `maxDetails` pages are
  * read, one after another, and only while `deadline` has time. robots.txt of the host must allow each page's path
  * (checked against the cached file; a host that disallows the board reads no page). A page answering 404/410 means
- * the job closed: it is dropped. -> { jobs, details: Map(job_id -> detail), no_data: [job_id], details_failed, closed, requests }
+ * the job closed: it is dropped. -> { jobs, details: Map(job_id -> detail), no_data: [job_id], details_failed, closed, requests, refused }
+ * Paylocity (one host for every company): no redirect is followed; a redirect to its "job not found" page means the
+ * job closed; a page refused with HTTP 403 / 429 is not repeated and ends the reads of this board (`refused`: its
+ * status); a page that is neither JobPosting data nor a Paylocity job page is not remembered as "no data".
  */
 export async function readJobPages(board, listed, { fetchText = defaultFetchText, robotsCache = ROBOTS_CACHE, robotsAgent = ROBOTS_AGENT,
   maxDetails = HOSTED.liveMaxDetails, knownDetails = null, deadline = null } = {}) {
@@ -546,6 +562,9 @@ export async function readJobPages(board, listed, { fetchText = defaultFetchText
   let closed = 0;
   let detailsFailed = 0;
   let requests = 0;
+  let refused = null;
+  const paylocity = board.ats === 'paylocity';
+  const pageOpts = { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs, ...hostedOpts(board.ats) };
   const jobs = [];
   const missing = listed.some((j) => !knownDetails?.get(j.job_id));
   const verdict = missing && maxDetails > 0 ? await boardRobots(board, { fetchText, cache: robotsCache, agent: robotsAgent }) : { allowed: false };
@@ -554,28 +573,32 @@ export async function readJobPages(board, listed, { fetchText = defaultFetchText
     const known = knownDetails?.get(job.job_id);
     if (known) { jobs.push(mergeJobDetail(job, known)); continue; }
     const paths = robotsFile && jobPathsFor(board, job);
-    if (!paths || !robotsVerdict(robotsFile, robotsAgent, paths).allowed || details.size + detailsFailed >= maxDetails
+    if (!paths || !robotsVerdict(robotsFile, robotsAgent, paths).allowed || details.size + detailsFailed >= maxDetails || refused
       || (deadline && !deadline.hasTimeFor(HOSTED.detailReserveMs))) { jobs.push(job); continue; }
     try {
       requests += 1;
-      const d = parseJobPage(board.ats, bodyOf(await fetchText(job.job_url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs })));
+      const html = bodyOf(await fetchText(job.job_url, pageOpts));
+      const d = parseJobPage(board.ats, html);
       if (d) details.set(job.job_id, d);
-      else { detailsFailed += 1; noData.push(job.job_id); }
+      else { detailsFailed += 1; if (!paylocity || isPaylocityJobPage(html)) noData.push(job.job_id); }
       jobs.push(mergeJobDetail(job, d));
     } catch (e) {
-      if (e?.status === 404 || e?.status === 410) { closed += 1; continue; }
+      if (e?.status === 404 || e?.status === 410 || (paylocity && paylocityGone(e))) { closed += 1; continue; }
+      if (SINGLE_HOST_ATS.includes(board.ats) && (e?.status === 403 || e?.status === 429)) refused = e.status;
       detailsFailed += 1;
       jobs.push(job);
     }
   }
-  return { jobs, details, no_data: noData, details_failed: detailsFailed, closed, requests };
+  return { jobs, details, no_data: noData, details_failed: detailsFailed, closed, requests, refused };
 }
 
 /**
- * One JazzHR / Pinpoint board: robots.txt of its host first (never any other request when it does not allow the
- * career page / postings feed and job pages), then the list in one request, then job pages for the JSON-LD details
- * (posted date; JazzHR also description, employment type, salary). A job whose own page robots.txt disallows is
- * dropped; a job page answering 404/410 means the job closed since the list was cached (dropped too).
+ * One JazzHR / Pinpoint / Paylocity board: robots.txt of its host first (never any other request when it does not
+ * allow the career page / postings feed / list page and job pages), then the list in one request, then job pages for
+ * the JSON-LD details (posted date; JazzHR and Paylocity also description, employment type, salary). A job whose own
+ * page robots.txt disallows is dropped; a job page answering 404/410 means the job closed since the list was cached
+ * (dropped too). Paylocity: no redirect is followed; a list that redirects to the "job not found" page is a company
+ * that is gone (thrown as HTTP 404, `gone`).
  * opts.knownDetails: Map(job_id -> detail) read earlier (no request); opts.maxDetails: job pages to read now.
  */
 async function fetchHostedBoard(board, { fetchText, now, skipName, robotsCache = ROBOTS_CACHE, robotsAgent = ROBOTS_AGENT, feedTimeoutMs = 60000,
@@ -583,7 +606,16 @@ async function fetchHostedBoard(board, { fetchText, now, skipName, robotsCache =
   const verdict = await boardRobots(board, { fetchText, cache: robotsCache, agent: robotsAgent });
   if (!verdict.allowed) throw robotsError(board, verdict);
   const url = apiUrlFor(board);
-  const parsed = parseBoard(board, bodyOf(await fetchText(url, { accept: FEED_ACCEPT[board.ats], retries: 2, timeoutMs: feedTimeoutMs })));
+  let body;
+  try {
+    body = bodyOf(await fetchText(url, { accept: FEED_ACCEPT[board.ats], retries: board.ats === 'paylocity' ? 1 : 2, timeoutMs: feedTimeoutMs, ...hostedOpts(board.ats) }));
+  } catch (e) {
+    if (board.ats === 'paylocity' && paylocityGone(e)) {
+      throw Object.assign(new FetchError(`${boardKey(board)}: no such company on Paylocity (HTTP ${e.status} to its "job not found" page, not followed)`, 'http_error', 404), { gone: true });
+    }
+    throw e;
+  }
+  const parsed = parseBoard(board, body);
   let requests = 1;
   const robotsFile = await robotsCache.get(boardHost(board));
   let robotsDropped = 0;
@@ -604,6 +636,7 @@ async function fetchHostedBoard(board, { fetchText, now, skipName, robotsCache =
   const out = jobs.map((j) => ({ ...j, company_name: name || j.company_name, source_url: url, fetched_at: iso }));
   return {
     board, company_name: name, jobs: out, source_url: url, requests, details, no_data: noData, details_failed: detailsFailed, closed, robots_dropped: robotsDropped,
+    ...(pages.refused ? { refused: pages.refused } : {}),
   };
 }
 
@@ -662,7 +695,7 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
   if (board.ats === 'workday') return fetchWorkdayBoard(board, { fetchJson, fetchText, now, skipName, ...wd });
   if (board.ats === 'oracle') return fetchOracleBoard(board, { fetchJson, fetchText, now, skipName, ...wd });
   if (board.ats === 'personio' || board.ats === 'teamtailor') return fetchFeedBoard(board, { fetchText, now, skipName, ...wd });
-  if (board.ats === 'jazzhr' || board.ats === 'pinpoint') return fetchHostedBoard(board, { fetchText, now, skipName, ...wd });
+  if (board.ats === 'jazzhr' || board.ats === 'pinpoint' || board.ats === 'paylocity') return fetchHostedBoard(board, { fetchText, now, skipName, ...wd });
   const url = apiUrlFor(board);
   const response = await fetchJson(url, { headers: { 'User-Agent': UA }, retries: 2, timeoutMs: board.ats === 'lever' ? 90000 : 45000, minDelayMs: 1000 });
   const parsed = parseBoard(board, response);
@@ -686,8 +719,11 @@ export async function fetchBoard(board, { fetchJson = libFetchJson, fetchText = 
 // 209 s of queueing). So the gap is now per pod: 250 ms between request starts on ONE pod (what a single pod could
 // already get before, never more), 100 ms over all pods. After any HTTP 429 / 403 from an Oracle pod the run goes back
 // to 250 ms over all pods for the rest of the run (hostPacer().slowDown).
+// Paylocity: ONE host for every company (recruiting.paylocity.com), list pages and job pages are HTML: one request
+// start per second over the whole platform.
 export const HOST_GAP_MS = {
   greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 100,
+  paylocity: 1000,
 };
 /** Gap between request starts on one host of a platform whose customers each have their own host. */
 export const PER_HOST_GAP_MS = { oracle: 250 };
@@ -812,8 +848,14 @@ export async function runFeed(opts, deps) {
   // over requests that may overlap) and the span from the first request to the last answer (wall_ms).
   const timing = {};
   let batchLast = {}; // platform -> when its last answer of the current delivery batch came
+  // A platform on one shared host (SINGLE_HOST_ATS) that refused a request (HTTP 403 / 429) is asked nothing more in
+  // this run: platform -> the status it answered.
+  const refusedPlatform = new Map();
   async function timed(url, call) {
     const ats = atsOfUrl(url) || 'other';
+    if (refusedPlatform.has(ats)) {
+      throw Object.assign(new FetchError(`${ats} refused a request earlier in this run (HTTP ${refusedPlatform.get(ats)}): ${url} not asked`, 'blocked', refusedPlatform.get(ats)), { notAsked: true });
+    }
     const t0 = Date.now();
     const s = timing[ats] || (timing[ats] = { requests: 0, failed: 0, wait_ms: 0, net_ms: 0, first: t0, last: t0 });
     s.requests += 1;
@@ -824,6 +866,10 @@ export async function runFeed(opts, deps) {
       return await call();
     } catch (e) {
       if (e?.status !== 404 && e?.status !== 410) s.failed += 1; // 404 / 410 are answers: no robots.txt, job closed
+      if ((e?.status === 429 || e?.status === 403) && SINGLE_HOST_ATS.includes(ats) && !refusedPlatform.has(ats)) {
+        refusedPlatform.set(ats, e.status);
+        log(`${ats}: HTTP ${e.status}: no further request to it in this run`);
+      }
       // A platform that refuses is asked more slowly for the rest of the run (never faster).
       if ((e?.status === 429 || e?.status === 403) && pace.slowDown && REFUSED_GAP_MS[ats]) {
         if (!s.slowed) log(`${ats}: HTTP ${e.status}, back to ${REFUSED_GAP_MS[ats]} ms between requests for the rest of the run`);
@@ -984,7 +1030,7 @@ export async function runFeed(opts, deps) {
     ]);
   };
 
-  // ---- JazzHR: the career page lists no descriptions; each delivered job without one gets its job page
+  // ---- JazzHR, Paylocity: the job list has no descriptions; each delivered job without one gets its job page
   // (schema.org JobPosting). -> parseJobPostingLd() result | 'closed' (HTTP 404/410) | null | NO_TIME
   const pageCache = new Map();
   function liveJobPage(job) {
@@ -1001,11 +1047,11 @@ export async function runFeed(opts, deps) {
         if (!jobOk) { summary.description_jobs_failed += 1; log(`Job page for ${job.job_id} skipped: robots.txt`); return null; }
         if (noTime()) return NO_TIME;
         try {
-          const d = parseJobPage(job.ats, await rawFetchTextPaced(job.job_url));
+          const d = parseJobPage(job.ats, await rawFetchTextPaced(job.job_url, hostedOpts(job.ats)));
           if (d) summary.description_jobs_fetched += 1; else summary.description_jobs_failed += 1;
           return d;
         } catch (e) {
-          if (e.status === 404 || e.status === 410) return 'closed';
+          if (e.status === 404 || e.status === 410 || (job.ats === 'paylocity' && paylocityGone(e))) return 'closed';
           if (isRefusal(e)) refusedAt.set(host, Date.now());
           summary.description_jobs_failed += 1;
           log(`Job page for ${job.job_id} failed: ${e.message}`);
@@ -1015,8 +1061,8 @@ export async function runFeed(opts, deps) {
     }
     return pageCache.get(job.job_id);
   }
-  const rawFetchTextPaced = async (url) => bodyOf(await fetchText(url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs }));
-  const needsJobPage = (job) => job.ats === 'jazzhr' && opts.includeDescription && !job.description_text;
+  const rawFetchTextPaced = async (url, extra = {}) => bodyOf(await fetchText(url, { accept: 'text/html', retries: 1, timeoutMs: HOSTED.detailTimeoutMs, ...extra }));
+  const needsJobPage = (job) => JOB_PAGE_ATS.includes(job.ats) && opts.includeDescription && !job.description_text;
   // ---- Aggregator sources: no employer board to re-read. Their descriptions are in the index, in blocks next to the
   // shards (manifest.agg[source].desc[job.d]); a batch reads each block it needs once and keeps only its own jobs.
   const AGG = new Set(AGGREGATOR_SOURCES);
@@ -1051,7 +1097,7 @@ export async function runFeed(opts, deps) {
     return found;
   }
   // Index records need their board re-read for descriptions; live-mode records already carry them.
-  const needsBoard = (job) => opts.includeDescription && job._board && !DETAIL_ATS.includes(job.ats) && job.ats !== 'jazzhr' && !AGG.has(job.ats);
+  const needsBoard = (job) => opts.includeDescription && job._board && !DETAIL_ATS.includes(job.ats) && !JOB_PAGE_ATS.includes(job.ats) && !AGG.has(job.ats);
 
   /**
    * Deliver matches in the given order, fetching descriptions only for jobs about to be delivered

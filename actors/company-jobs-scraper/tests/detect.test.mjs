@@ -5,7 +5,7 @@ import {
   detectPlatforms, boardFromUrl, unsupportedPlatformOf, careersLinks, careersScore, postingLinks, parseCompanyInput,
   isTeamtailorCareerSite, templatedBoards, unescapePage, siteOf, robotsPath, missRow, jobRow, ROW_FIELDS, REASONS, LIMITS,
 } from '../src/transform.js';
-import { ATS_LIST } from '../src/core/transform.js';
+import { ATS_LIST, SWITCHED_OFF_ATS } from '../src/core/transform.js';
 import { robotsVerdict } from '../src/core/robots.js';
 import { ROBOTS_AGENT, OUTPUT_FIELDS } from '../src/core/feed.js';
 import { page, ROBOTS_ANSWERS, assertMatchesSchema } from './helpers.mjs';
@@ -42,7 +42,13 @@ test('every platform of the core is detected on a real careers page', () => {
     assert.deepEqual(boardsOf(file), want, file);
     for (const b of want) seen.add(b.split(':')[0]);
   }
-  assert.deepEqual([...seen].sort(), [...ATS_LIST].sort(), 'golden pages cover every platform of the core');
+  // A platform that is in the core but switched off (SWITCHED_OFF_ATS: Paylocity, source built 2026-12-30) is not read by
+  // this Actor: a careers page on it is still reported as "unsupported: paylocity" (see unsupportedPlatformOf).
+  const READ_HERE = ATS_LIST.filter((a) => !SWITCHED_OFF_ATS.has(a));
+  assert.deepEqual([...seen].sort(), [...READ_HERE].sort(), 'golden pages cover every platform this Actor reads');
+  assert.ok(SWITCHED_OFF_ATS.has('paylocity'));
+  assert.equal(boardFromUrl('https://recruiting.paylocity.com/recruiting/jobs/All/f486fd2e-14a7-4cc8-82ca-c4b9e08a5c91/HCA-Asset-Management-LLC'), null);
+  assert.equal(unsupportedPlatformOf('https://recruiting.paylocity.com/recruiting/jobs/All/f486fd2e-14a7-4cc8-82ca-c4b9e08a5c91/HCA-Asset-Management-LLC'), 'paylocity');
 });
 
 test('unsupported platform and in-house careers pages: no board', () => {
