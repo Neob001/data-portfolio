@@ -7,6 +7,7 @@ import { loadTracker } from '../lib/incremental.js';
 import { normalizeInput, filterIdentity } from './filters.js';
 import { runFeed, INDEX_BASE_URL, runTimeoutMessage } from './feed.js';
 import { shouldChargeRunFee } from './run_fee.js';
+import { finishedMessage } from './status_message.js';
 import { runTechMode } from './tech_actor_main.js';
 
 /** Output modes of an Actor that opts in with `modes: true` (Jobs Feed). */
@@ -142,8 +143,17 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
   } else if (allLiveFailed && summary.rows === 0) {
     await Actor.fail(`All ${summary.boards_requested} job boards failed to load (${summary.failed_boards.map((b) => b.board).slice(0, 5).join(', ')})`);
   } else {
-    const why = summary.fallback_reason === 'platform_not_indexed' ? 'platform not in the index yet' : 'index unreachable';
-    await Actor.exit({ statusMessage: `${summary.rows} jobs delivered (${summary.mode}${summary.used_fallback ? `, ${why} - live fallback` : ''})` });
+    await Actor.exit({
+      statusMessage: finishedMessage({
+        rows: summary.rows,
+        mode: summary.mode,
+        usedFallback: summary.used_fallback,
+        fallbackReason: summary.fallback_reason,
+        sinceLastRun: Boolean(opts.sinceLastRun),
+        skippedSeen: summary.skipped_seen,
+        origin: process.env.APIFY_META_ORIGIN || null,
+      }),
+    });
   }
 }
 

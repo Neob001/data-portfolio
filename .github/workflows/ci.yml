@@ -23,6 +23,8 @@ jobs:
           node --test scripts/jobs_index/tests/*.test.mjs
       - name: Store rank script test
         run: (cd scripts && python3 -m unittest -q test_store_rank)
+      - name: Store usage script test
+        run: (cd scripts && python3 -m unittest -q test_store_usage)
       - name: Tenders index builder + publisher tests
         run: |
           node --test scripts/tenders_index/tests/*.test.mjs

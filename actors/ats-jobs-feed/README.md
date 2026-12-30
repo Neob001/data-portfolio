@@ -134,6 +134,32 @@ More keywords matched means a higher score inside each band. Among equal scores,
 
 **Incremental mode.** With `sinceLastRun: true`, the Actor keeps a small cursor per filter combination in a named key-value store in your Apify account (`factpipe-ats-jobs-feed-state`). Jobs already delivered are skipped and not charged. A second run straight after the first returns 0 jobs and costs $0. Note that the cursor follows each job's posting date, so a board added to the index later only contributes jobs posted after your last run.
 
+## How do I schedule a daily feed of new jobs?
+
+Save a search once, put it on a schedule, and each day you receive only the jobs that are new since the run before.
+
+1. Set your filters, switch on **Only new jobs since last run** (`sinceLastRun: true`) and run it once. The first run delivers the current matches.
+2. Save that input as a **task** in Apify Console.
+3. Open [Schedules](https://console.apify.com/schedules), create a schedule (for example every day at 07:00), add the task and enable the schedule.
+
+From then on each run delivers, and charges, only jobs that no earlier run with the same filters delivered. **A run that finds nothing new costs $0**: no job charge and no run fee. Example at the free-plan price: a daily run that finds 40 new jobs costs **$0.29** (40 × $0.007 plus the $0.01 run fee).
+
+**How often?** The index is rebuilt once a day, so one run a day gets everything. A second run on the same day finds nothing new and costs $0.
+
+**Several searches, one schedule.** Save one task per search, for example one per job category, country or company list. One schedule can start several tasks, and every filter combination keeps its own record of what it has delivered.
+
+**One fixed address for the latest results.** The dataset of a task's last successful run is always at the same address, in JSON, CSV, Excel, XML or RSS:
+
+```
+https://api.apify.com/v2/actor-tasks/<TASK_ID>/runs/last/dataset/items?status=SUCCEEDED&format=json&token=<YOUR_API_TOKEN>
+```
+
+For an XML feed with the fields a job board import usually needs, use `format=xml&xmlRoot=jobs&xmlRow=job&fields=title,company_name,locations,apply_url,posted_at,description_text`.
+
+With `sinceLastRun` on, that address holds only the jobs of the last run, which can be none on a quiet day. If your site replaces its whole job list on every import, leave `sinceLastRun` off and use a fixed window such as `postedWithinDays: 30`. Such a run delivers and charges the whole window each time.
+
+**Send new jobs somewhere else.** [Apify integrations](https://docs.apify.com/platform/integrations) can start when a task run succeeds: webhooks, Make, Zapier, n8n, Slack and Google Sheets.
+
 ## Pricing: how much does the Career Site Jobs API cost?
 
 | Event | Price | Meaning |
@@ -246,7 +272,10 @@ Only some employers publish pay: as structured ranges (mostly Ashby, Lever, Recr
 By fixed, published rules, not by an AI model, so the same posting always gives the same answer. `seniority` comes from title words ("Senior", "Staff Engineer", "Head of", "Werkstudent"…); "Product Manager" or "Account Manager" are not people-manager titles and stay `null` unless the title has another level word. `years_experience_min` takes the first required "N+ years" in the description and ignores company-age phrases ("founded 20 years ago"). `visa_sponsorship` is `false` whenever the posting rules sponsorship out, even if it also mentions it positively. Anything ambiguous stays `null`.
 
 **Can I get only new jobs every day?**
-Yes. Schedule the Actor with `sinceLastRun: true`. Each run returns and charges only jobs that no earlier run with the same filters delivered.
+Yes. Schedule the Actor with `sinceLastRun: true`. Each run returns and charges only jobs that no earlier run with the same filters delivered, and a run with nothing new costs $0. The steps are under "How do I schedule a daily feed of new jobs?" above.
+
+**How often should I run it?**
+Once a day. The index is rebuilt once a day, so a second run on the same day finds nothing new.
 
 **Can I call it from Python, JavaScript, Make, Zapier or an AI agent?**
 Yes. Run it through the Apify API or the official Python/JavaScript clients. You can connect it to Make, Zapier, n8n, Slack or Google Sheets through Apify integrations, or expose it to AI agents through the Apify MCP server.
