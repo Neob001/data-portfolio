@@ -178,6 +178,12 @@ test('list page: no open job, not a list page, entries we cannot use', () => {
   assert.equal(paylocityPageData('<script>window.pageData = {"a":1}</script>').a, 1, 'the closing semicolon is optional');
   assert.equal(paylocityName({ ModuleTitle: '  MERION GOLF CLUB ' }), 'MERION GOLF CLUB');
   assert.equal(paylocityName({ ModuleTitle: 7 }), null);
+  // A list page whose data names no company: the name of the page title, never the GUID.
+  const untitled = G.empty.page.replace('"ModuleTitle":"Pool Tec"', '"ModuleTitle":null');
+  assert.notEqual(untitled, G.empty.page);
+  assert.equal(parseBoard(EMPTY, untitled).company_name, 'Pool Tec');
+  assert.equal(paylocityName({}, '<title>Acme &amp; Sons - Job Opportunities</title>'), 'Acme & Sons');
+  assert.equal(paylocityName({}, '<title>Job Opportunities</title>'), null);
   // Entries: staff-only postings and entries without a usable number or title are left out; one bad entry never sinks the page.
   const page = listPage({ ModuleTitle: 'Acme Corp', Jobs: [
     jobEntry({ JobId: 11, JobTitle: 'Kept' }),
@@ -433,6 +439,19 @@ test('live mode: a Paylocity company -> schema-valid rows with descriptions, one
     && x.remote === true && x.country_codes.join() === 'US'));
   assert.equal(r.calls[0], ROBOTS);
   assert.equal(r.calls.filter((u) => u === ROBOTS).length, 1);
+});
+
+test('live mode, pacing as shipped: request starts to the one host are at least a second apart', async () => {
+  const n = net();
+  const at = [];
+  const out = sink();
+  const fetchText = (url, o) => { at.push(Date.now()); return n.fetchText(url, o); };
+  // No hostGaps given: the run uses HOST_GAP_MS. robots.txt, then two companies' lists (one without open jobs, one gone).
+  await runFeed(normalizeInput({ companyUrls: [LIST_URL(G.empty), LIST_URL({ token: '00000000-0000-4000-8000-000000000000' })] }),
+    { ...out, fetchJson: n.fetchJson, fetchText, now: () => Date.now(), robotsCache: new Map() });
+  assert.deepEqual([n.calls[0], n.calls.length, out.rows.length], [ROBOTS, 3, 0]);
+  const gaps = at.slice(1).map((t, i) => t - at[i]);
+  assert.ok(gaps.every((g) => g >= 950), `request starts ${gaps.join(', ')} ms apart`);
 });
 
 test('live mode: once Paylocity refuses a request, the run asks it nothing more', async () => {

@@ -1011,7 +1011,8 @@ export function paylocityPageData(html) {
 }
 
 /** Company name of a Paylocity list page (pageData.ModuleTitle), or null. */
-export const paylocityName = (data) => clean(typeof data?.ModuleTitle === 'string' ? data.ModuleTitle : null) || null;
+export const paylocityName = (data, html = '') => clean(typeof data?.ModuleTitle === 'string' ? data.ModuleTitle : null)
+  || clean(decodeEntities(String(html).match(/<title>\s*([^<]{1,200}?)\s+-\s+Job Opportunities\s*<\/title>/i)?.[1] || '')) || null;
 
 /**
  * One entry of pageData.Jobs -> output record, or null: no job number or title, or a posting for the company's own
@@ -1327,7 +1328,7 @@ export function parseBoard(board, response, { fetchedAt = new Date() } = {}) {
     // The list page: without its pageData script, or with one that names no job list, it is not a company's list page.
     const data = typeof response === 'string' ? paylocityPageData(response) : null;
     if (!data || !Array.isArray(data.Jobs)) throw schemaError(ats, token);
-    companyName = paylocityName(data);
+    companyName = paylocityName(data, response);
     const jobs = [];
     let internal = 0;
     for (const raw of data.Jobs) {
