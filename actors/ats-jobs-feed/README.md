@@ -26,7 +26,7 @@ Search **live job openings from 20,000+ companies** in one feed. The jobs come f
 
 **Useful to you?** A rating or a short review on the [Apify Store page](https://apify.com/factpipe/ats-jobs-feed) helps other teams find this Actor.
 
-## What you get
+## What does the Career Site Jobs API return?
 
 One flat record per job opening:
 
@@ -85,7 +85,7 @@ One flat record per job opening:
 - **Job alerts and newsletters**: schedule with `sinceLastRun` to get only the jobs posted since the previous run.
 - **AI agents and RAG**: small input, flat deterministic JSON, and full plain-text descriptions (up to 20,000 characters).
 
-## Input
+## Input: how to filter job postings
 
 | Field | Type | Notes |
 |---|---|---|
@@ -94,13 +94,17 @@ One flat record per job opening:
 | `keywordScope` | `title` \| `title_and_description` | Default `title_and_description`: title, department, team and the **first ~1,500 characters** of the description |
 | `excludeKeywords` | string[] | Drops jobs whose **title** contains any of them |
 | `locations` | string[] | City/state/country/region text as written in the posting, or an ISO country code (`US`, `DE`, `UK`) |
-| `remote` | `any` \| `remote_only` \| `onsite_only` | `onsite_only` excludes jobs marked remote |
+| `remote` | `any` \| `remote_only` \| `hybrid_only` \| `onsite_only` | `hybrid_only` keeps jobs marked hybrid. `onsite_only` excludes jobs marked remote |
 | `postedWithinDays` | integer | First published within the last N days |
 | `companies` | string[] | Company names (`Datadog`) or board tokens (`datadog`, `greenhouse:datadog`) |
+| `excludeCompanies` | string[] | Leaves out these companies, matched like `companies`: staffing agencies, or your own company |
 | `ats` | string[] | Any of `greenhouse`, `lever`, `ashby`, `workable`, `recruitee`, `workday`, `personio`, `teamtailor`, `jazzhr`, `oracle`, `pinpoint`. Empty = all |
 | `departments` | string[] | Substring match on department or team |
 | `employmentTypes` | string[] | `full_time`, `part_time`, `contract`, `temporary`, `internship`, `other` |
 | `seniority` | string[] | `intern`, `entry`, `mid`, `senior`, `lead`, `manager`, `director`, `executive`, read from the job title. Jobs whose title has no level marker are excluded when this is set |
+| `hasSalary` | boolean | Only jobs whose job board publishes a pay range as data (`salary_min` / `salary_max`), about 9% of all jobs |
+| `minSalary` | integer | Only jobs whose published pay reaches this amount per year, in the job's own currency. The top of the range is compared; hourly pay counts as 2,080 hours a year, monthly as 12 months |
+| `salaryCurrency` | string | Only pay in this currency: `USD`, `EUR`, `GBP`, `CAD`… Combine with `minSalary` |
 | `maxResults` | integer | Default 100. With keywords, the most relevant jobs come first; without keywords, the newest |
 | `maxPerCompany` | integer | Optional cap on jobs from any one company (prefill 3), so a single employer posting many near-identical roles can't fill your results |
 | `includeDescription` | boolean | Default `true`. Fetches the full plain-text description (max 20,000 chars) live from the ATS for every delivered job. A 300-char snippet is always included. Set `false` for the fastest runs |
@@ -130,14 +134,16 @@ More keywords matched means a higher score inside each band. Among equal scores,
 
 **Incremental mode.** With `sinceLastRun: true`, the Actor keeps a small cursor per filter combination in a named key-value store in your Apify account (`factpipe-ats-jobs-feed-state`). Jobs already delivered are skipped and not charged. A second run straight after the first returns 0 jobs and costs $0. Note that the cursor follows each job's posting date, so a board added to the index later only contributes jobs posted after your last run.
 
-## Pricing (pay per event)
+## Pricing: how much does the Career Site Jobs API cost?
 
 | Event | Price | Meaning |
 |---|---|---|
 | `job-result` | **$7.00 per 1,000** ($0.007 each) | One job record delivered, with or without its description. **Jobs skipped by `sinceLastRun`, jobs found closed at delivery time, and failed boards are never charged.** |
 | `run-with-results` | **$0.01 per run** | Charged once per run that returns at least one job. **Runs with no results are free.** |
 
-Example: a run that delivers 10,000 jobs costs **$70.01** ($70 for the jobs plus the $0.01 run fee). Set a maximum charge per run in Apify, and the Actor stops cleanly when it is reached.
+The price per 1,000 jobs falls with your Apify plan: **$7.00** on the free plan, **$6.30** on Bronze, **$5.60** on Silver, **$4.90** on Gold and above. The run fee is the same on every plan.
+
+Example at the free-plan price: a run that delivers 10,000 jobs costs **$70.01** ($70 for the jobs plus the $0.01 run fee). Set a maximum charge per run in Apify, and the Actor stops cleanly when it is reached.
 
 ## Use with AI agents (MCP)
 
@@ -148,19 +154,26 @@ AI agents can find, run and pay for this Actor on their own; nothing to set up o
 - **Cap the spend:** pass `maxTotalChargeUsd` when starting the run (API or the Python/JavaScript client). The Actor stops at the cap and keeps the jobs already delivered; you are never charged above it.
 - **Output:** flat JSON with the same fields on every run, read from the source by fixed rules (no language model, no estimates), so results can be cited as they are. `allFieldsDatasetUrl` in the run output has every field; `resultsDatasetUrl` has the table columns.
 
-## Coverage
+## Coverage: which ATS platforms and how many jobs?
 
-Search-index build of 2026-10-10:
+Search-index build of 2026-12-29:
 
 | ATS | Jobs in index |
 |---|---|
-| Workday | 385,425 |
-| Greenhouse | 148,443 |
-| Workable | 79,741 |
-| Ashby | 54,458 |
-| Lever | 51,038 |
-| Recruitee | 12,819 |
-| **Total** | **731,924** from **15,339** company job boards (after collapsing 53,189 duplicate listings) |
+| Oracle Recruiting Cloud | 210,506 |
+| Greenhouse | 140,940 |
+| Workday | 92,923 |
+| JazzHR | 87,655 |
+| Ashby | 51,206 |
+| Workable | 49,756 |
+| Teamtailor | 45,159 |
+| Lever | 44,561 |
+| Personio | 29,387 |
+| Recruitee | 12,635 |
+| Pinpoint | 5,866 |
+| **Total** | **770,594** from **24,974** company job boards (after collapsing 61,162 duplicate listings) |
+
+The index is rebuilt every night, so the numbers move by a few percent from day to day.
 
 Workday sites contribute their newest 500 jobs each to the index. Workday limits how many sites we can read per day, so sites take turns, and a site's jobs stay in the index for up to 7 days after it was last read. Reading a Workday site live (`companyUrls`) is refused most of the time at the moment; a refused site returns no jobs and costs nothing.
 
@@ -172,7 +185,7 @@ Workday sites contribute their newest 500 jobs each to the index. Workday limits
 
 **Himalayas** (a remote job board) was included for a few days in December 2026 and no longer is: every job now comes from an employer's own job board. The `ats` value `himalayas` is still accepted, so saved inputs keep working, but it returns no jobs.
 
-About 15% of indexed jobs carry a structured salary range.
+About 9% of indexed jobs (69,221 in the build above) carry a pay range published as data, mostly on JazzHR, Ashby, Lever, Recruitee, Personio and Pinpoint. `hasSalary`, `minSalary` and `salaryCurrency` filter on it.
 
 Coverage grows as the directory is refreshed. Every board in the index had at least one open job when it was last checked. If a company you need is missing, pass its board URL in `companyUrls`.
 

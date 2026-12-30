@@ -9,10 +9,25 @@ const strList = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v.trim()
   .map((x) => String(x ?? '').trim())
   .filter(Boolean);
 
+export const REMOTE_MODES = ['any', 'remote_only', 'hybrid_only', 'onsite_only'];
+
+/** Units of a pay period in a year: pay stated per hour, day, week or month is compared as a yearly amount. */
+export const PERIODS_PER_YEAR = { year: 1, month: 12, week: 52, day: 260, hour: 2080 };
+
+/**
+ * The job's published pay as a yearly amount: the top of the range (the bottom when no top is given), or null when
+ * the job board published no pay. Pay with no period is read as yearly.
+ */
+export function yearlyPay(job) {
+  const amount = job.salary_max ?? job.salary_min;
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
+  return amount * (PERIODS_PER_YEAR[job.salary_period] ?? 1);
+}
+
 /** Raw Actor input -> validated options with defaults. Throws a readable Error on bad input. */
 export function normalizeInput(input = {}) {
   const remote = input.remote ?? 'any';
-  if (!['any', 'remote_only', 'onsite_only'].includes(remote)) throw new Error(`"remote" must be any, remote_only or onsite_only (got ${remote})`);
+  if (!REMOTE_MODES.includes(remote)) throw new Error(`"remote" must be ${REMOTE_MODES.slice(0, -1).join(', ')} or ${REMOTE_MODES[REMOTE_MODES.length - 1]} (got ${remote})`);
   const keywordScope = input.keywordScope ?? 'title_and_description';
   if (!KEYWORD_SCOPES.includes(keywordScope)) throw new Error(`"keywordScope" must be one of ${KEYWORD_SCOPES.join(', ')} (got ${keywordScope})`);
   const keywordMatch = input.keywordMatch ?? 'any';
@@ -31,6 +46,11 @@ export function normalizeInput(input = {}) {
   const postedWithinDays = input.postedWithinDays === undefined || input.postedWithinDays === null || input.postedWithinDays === ''
     ? null : Number(input.postedWithinDays);
   if (postedWithinDays !== null && (!Number.isFinite(postedWithinDays) || postedWithinDays <= 0)) throw new Error('"postedWithinDays" must be a positive number');
+
+  const minSalary = input.minSalary === undefined || input.minSalary === null || input.minSalary === '' ? null : Number(input.minSalary);
+  if (minSalary !== null && (!Number.isFinite(minSalary) || minSalary <= 0)) throw new Error('"minSalary" must be a positive number');
+  const salaryCurrency = String(input.salaryCurrency ?? '').trim().toUpperCase() || null;
+  if (salaryCurrency && !/^[A-Z]{3}$/.test(salaryCurrency)) throw new Error(`"salaryCurrency" must be a 3-letter currency code such as USD or EUR (got ${input.salaryCurrency})`);
 
   const boardRefs = [...strList(input.companyUrls), ...strList(input.boards)];
   const boards = [];
@@ -56,6 +76,12 @@ export function normalizeInput(input = {}) {
     countryCodes: strList(input.countryCodes).map((c) => c.toUpperCase().replace(/^UK$/, 'GB')),
     remote,
     companies: strList(input.companies),
+    excludeCompanies: strList(input.excludeCompanies),
+    // Pay filters read the pay the job board published as data (salary_min / salary_max); a job without it is left
+    // out when any of them is set. minSalary and salaryCurrency imply hasSalary.
+    hasSalary: Boolean(input.hasSalary) || minSalary !== null || salaryCurrency !== null,
+    minSalary,
+    salaryCurrency,
     ats,
     departments: strList(input.departments),
     employmentTypes,
@@ -89,6 +115,10 @@ export function filterIdentity(opts) {
     // Only when used, so cursors of existing inputs keep their key.
     ...(opts.countryCodes?.length ? { countryCodes: sorted(opts.countryCodes) } : {}),
     ...(opts.seniority?.length ? { seniority: sorted(opts.seniority) } : {}),
+    ...(opts.excludeCompanies?.length ? { excludeCompanies: sorted(opts.excludeCompanies) } : {}),
+    ...(opts.hasSalary ? { hasSalary: true } : {}),
+    ...(opts.minSalary != null ? { minSalary: opts.minSalary } : {}),
+    ...(opts.salaryCurrency ? { salaryCurrency: opts.salaryCurrency } : {}),
   };
 }
 
@@ -123,11 +153,20 @@ export function compileSearch(opts) {
   const emp = new Set(opts.employmentTypes);
   const sen = opts.seniority?.length ? new Set(opts.seniority) : null;
   const maxAgeMs = opts.postedWithinDays ? opts.postedWithinDays * 86400000 : null;
+  const exclCompanies = opts.excludeCompanies || [];
+  const wantPay = Boolean(opts.hasSalary) || opts.minSalary != null || Boolean(opts.salaryCurrency);
 
   return (job, now = Date.now()) => {
     if (ats.size && !ats.has(job.ats)) return null;
     if (opts.remote === 'remote_only' && !(job.workplace_type === 'remote' || job.remote === true)) return null;
     if (opts.remote === 'onsite_only' && (job.workplace_type === 'remote' || job.remote === true)) return null;
+    if (opts.remote === 'hybrid_only' && job.workplace_type !== 'hybrid') return null;
+    if (wantPay) {
+      const pay = yearlyPay(job);
+      if (pay === null) return null;
+      if (opts.minSalary != null && pay < opts.minSalary) return null;
+      if (opts.salaryCurrency && String(job.salary_currency ?? '').toUpperCase() !== opts.salaryCurrency) return null;
+    }
     if (emp.size && !emp.has(job.employment_type)) return null;
     if (sen && !sen.has(seniorityFor(job.title, job.seniority_hint))) return null;
     if (maxAgeMs !== null) {
@@ -135,6 +174,7 @@ export function compileSearch(opts) {
       if (!Number.isFinite(t) || now - t > maxAgeMs) return null;
     }
     if (opts.companies.length && !opts.companies.some((c) => companyMatches(c, job))) return null;
+    if (exclCompanies.length && exclCompanies.some((c) => companyMatches(c, job))) return null;
     if (depts.length) {
       const d = `${lc(job.department)} | ${lc(job.team)}`;
       if (!depts.some((x) => d.includes(x))) return null;
