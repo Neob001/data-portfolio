@@ -1,7 +1,7 @@
 {
   "actorSpecification": 1,
   "name": "ats-jobs-feed",
-  "title": "Career Site Jobs API — Workday, Greenhouse, Lever & Ashby",
+  "title": "Career Site Jobs API & Jobs Scraper: Workday, Greenhouse, Ashby",
   "description": "Job listings API: 600,000+ job postings from 20,000+ career sites on Workday, Oracle, Greenhouse, Lever, Ashby, Personio, Teamtailor, Workable, Recruitee, JazzHR & Pinpoint. Salary & remote filters. $7 per 1,000 jobs.",
   "version": "0.1",
   "buildTag": "latest",
