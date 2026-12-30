@@ -13,7 +13,8 @@
         "remote": "remote_only",
         "postedWithinDays": 7,
         "maxResults": 50,
-        "maxPerCompany": 3
+        "maxPerCompany": 3,
+        "sinceLastRun": true
       }
     },
     {
@@ -30,7 +31,8 @@
         "postedWithinDays": 14,
         "maxResults": 50,
         "maxPerCompany": 3,
-        "includeDescription": false
+        "includeDescription": false,
+        "sinceLastRun": true
       }
     },
     {
@@ -49,7 +51,8 @@
         "postedWithinDays": 14,
         "maxResults": 50,
         "maxPerCompany": 3,
-        "includeDescription": false
+        "includeDescription": false,
+        "sinceLastRun": true
       }
     },
     {
