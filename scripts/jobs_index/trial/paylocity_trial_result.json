@@ -1,0 +1,233 @@
+{
+ "ran_at": "2026-12-30T17:37:52.002Z",
+ "runner": "GitHub Actions 1000001494",
+ "github_run": "52790769307",
+ "build": {
+  "jobs": 63,
+  "boards": 10,
+  "ats_counts": {
+   "paylocity": 63
+  },
+  "by_ats": {
+   "paylocity": {
+    "boards": 10,
+    "jobs": 80,
+    "failed": 0,
+    "requests": 77,
+    "seconds": 25.3,
+    "jobs_robots_dropped": 0,
+    "job_pages_read": 63,
+    "job_pages_failed": 0,
+    "jobs_closed_on_page": 0
+   }
+  },
+  "limits": {
+   "gap_ms": 1000,
+   "max_new_job_pages_per_company": 10,
+   "carry_days": 7,
+   "list_budget_min": 2,
+   "queue_budget_min": 8,
+   "hold": false
+  },
+  "hosted": {
+   "paylocity": {
+    "sitemap_companies": null,
+    "carried_unchanged": 0,
+    "carried_boards": 0,
+    "carried_jobs": 0,
+    "cache": {
+     "boards": 10,
+     "jobs": 80,
+     "details": 63
+    }
+   }
+  },
+  "stored_descriptions": {
+   "paylocity": {
+    "jobs": 63,
+    "block_jobs": 2000,
+    "bytes": 55158,
+    "left_out_no_description": 17,
+    "files": [
+     "desc/paylocity-0000.jsonl.br",
+     "desc/paylocity-0001.jsonl.br",
+     "desc/paylocity-0002.jsonl.br",
+     "desc/paylocity-0003.jsonl.br",
+     "desc/paylocity-0004.jsonl.br",
+     "desc/paylocity-0005.jsonl.br",
+     "desc/paylocity-0006.jsonl.br"
+    ]
+   }
+  },
+  "fetch_seconds": 76,
+  "failures_sample": []
+ },
+ "blocks": {
+  "files": 7,
+  "jobs": 63,
+  "bytes": 55158,
+  "text_chars": {
+   "min": 236,
+   "median": 3298,
+   "max": 9971,
+   "total": 224668
+  },
+  "packed_bytes_per_job": 876,
+  "at_the_20000_cap": 0,
+  "texts_with_an_email_or_phone_left": 0
+ },
+ "with_descriptions": {
+  "rows": 63,
+  "ms": 105,
+  "description_status": {
+   "included": 63
+  },
+  "text_equals_block": 63,
+  "blocks_fetched": 7,
+  "blocks_failed": 0,
+  "job_pages_fetched": 0,
+  "requests_tried": 0,
+  "fetch_timing": {}
+ },
+ "fields": {
+  "title": 63,
+  "company_name": 63,
+  "locations": 63,
+  "country_codes": 63,
+  "posted_at": 63,
+  "apply_url": 63,
+  "employment_type": 0,
+  "salary_min": 47,
+  "department": 18,
+  "description_text": 63,
+  "remote_true": 6
+ },
+ "sample": [
+  {
+   "job_id": "paylocity:454422cf-3d4c-4d16-9b1a-879d71176ea7:4704792",
+   "title": "Food & Beverage Manager",
+   "company_name": "MERION GOLF CLUB",
+   "locations": [
+    "Ardmore, PA"
+   ],
+   "posted_at": "2026-12-23T17:41:40.000Z",
+   "employment_type": null,
+   "salary_min": null,
+   "salary_max": null,
+   "salary_period": null,
+   "description_chars": 5739
+  },
+  {
+   "job_id": "paylocity:454422cf-3d4c-4d16-9b1a-879d71176ea7:4751202",
+   "title": "Dishwasher",
+   "company_name": "MERION GOLF CLUB",
+   "locations": [
+    "Ardmore, PA"
+   ],
+   "posted_at": "2026-12-22T19:49:08.000Z",
+   "employment_type": null,
+   "salary_min": null,
+   "salary_max": null,
+   "salary_period": null,
+   "description_chars": 981
+  },
+  {
+   "job_id": "paylocity:e189bfe2-3a3a-4522-b16a-d62ebe4d6871:4751154",
+   "title": "Receptionist (Full-Time)",
+   "company_name": "Bell Ford",
+   "locations": [
+    "Phoenix, AZ"
+   ],
+   "posted_at": "2026-12-22T17:39:35.000Z",
+   "employment_type": null,
+   "salary_min": null,
+   "salary_max": null,
+   "salary_period": null,
+   "description_chars": 2894
+  },
+  {
+   "job_id": "paylocity:b94411c5-d5bd-496a-8098-4ad17835d27f:4706797",
+   "title": "Line Cook",
+   "company_name": "Sustainable Restaurant Group",
+   "locations": [
+    "Lake Oswego, OR"
+   ],
+   "posted_at": "2026-12-17T21:46:56.000Z",
+   "employment_type": null,
+   "salary_min": 18,
+   "salary_max": 20,
+   "salary_period": "hour",
+   "description_chars": 2140
+  },
+  {
+   "job_id": "paylocity:1c045ae7-5c43-489b-b9f4-600cfb7dc1a9:4736991",
+   "title": "Externship Advisor",
+   "company_name": "Smith Chason College",
+   "locations": [
+    "Phoenix, AZ"
+   ],
+   "posted_at": "2026-12-17T15:39:57.000Z",
+   "employment_type": null,
+   "salary_min": 25,
+   "salary_max": 31.25,
+   "salary_period": "hour",
+   "description_chars": 5887
+  },
+  {
+   "job_id": "paylocity:1c045ae7-5c43-489b-b9f4-600cfb7dc1a9:4739800",
+   "title": "Accounting Advisor/ Temporary",
+   "company_name": "Smith Chason College",
+   "locations": [
+    "Ontario, CA"
+   ],
+   "posted_at": "2026-12-17T15:39:10.000Z",
+   "employment_type": null,
+   "salary_min": 25.48,
+   "salary_max": 29.81,
+   "salary_period": "hour",
+   "description_chars": 4778
+  },
+  {
+   "job_id": "paylocity:1c045ae7-5c43-489b-b9f4-600cfb7dc1a9:4736903",
+   "title": "Peer Tutor",
+   "company_name": "Smith Chason College",
+   "locations": [
+    "Phoenix, AZ"
+   ],
+   "posted_at": "2026-12-15T22:49:52.000Z",
+   "employment_type": null,
+   "salary_min": null,
+   "salary_max": null,
+   "salary_period": null,
+   "description_chars": 2080
+  },
+  {
+   "job_id": "paylocity:b94411c5-d5bd-496a-8098-4ad17835d27f:4710187",
+   "title": "Assistant General Manager",
+   "company_name": "Sustainable Restaurant Group",
+   "locations": [
+    "PORTLAND, OR"
+   ],
+   "posted_at": "2026-12-15T18:05:17.000Z",
+   "employment_type": null,
+   "salary_min": 55000,
+   "salary_max": 65000,
+   "salary_period": "year",
+   "description_chars": 3367
+  }
+ ],
+ "without_descriptions": {
+  "rows": 63,
+  "ms": 8,
+  "description_status": {
+   "not_requested": 63
+  },
+  "text_equals_block": 0,
+  "blocks_fetched": 0,
+  "blocks_failed": 0,
+  "job_pages_fetched": 0,
+  "requests_tried": 0,
+  "fetch_timing": {}
+ },
+ "requests_tried_by_the_actor": []
+}
