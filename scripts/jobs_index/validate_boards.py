@@ -38,7 +38,8 @@ CANDIDATES = os.path.join(HERE, 'candidates.json')
 WORKDAY_CANDIDATES = os.path.join(HERE, 'workday_candidates.json')
 COMMITTED_CANDIDATES = [WORKDAY_CANDIDATES, os.path.join(HERE, 'personio_candidates.json'),
                         os.path.join(HERE, 'teamtailor_candidates.json'), os.path.join(HERE, 'jazzhr_candidates.json'),
-                        os.path.join(HERE, 'pinpoint_candidates.json'), os.path.join(HERE, 'oracle_candidates.json')]
+                        os.path.join(HERE, 'pinpoint_candidates.json'), os.path.join(HERE, 'oracle_candidates.json'),
+                        os.path.join(HERE, 'paylocity_candidates.json')]  # Paylocity: only looked at with --paylocity (GATED)
 BOARDS = os.path.join(HERE, 'boards.json')
 CHECKPOINT = os.path.join(HERE, 'state', 'validate.jsonl')
 BANS = os.path.join(HERE, 'state', 'bans.json')  # {ats: unix time until which we must not call it}
@@ -82,8 +83,20 @@ POLICY = {
     # Oracle Recruiting Cloud career sites: 6 customer pods in parallel, one site at a time per pod, one request start per
     # 250 ms over all pods, robots.txt of the pod first.
     'oracle': (6, 0.25),
+    # Paylocity Recruiting: ONE host for every company (recruiting.paylocity.com). One request at a time, one request
+    # start per second, robots.txt first (once), no redirect followed, a refused request never repeated. Never without
+    # --paylocity (GATED).
+    'paylocity': (1, 1.0),
 }
-ROBOTS_CHECKED = ('workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle')
+ROBOTS_CHECKED = ('workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle', 'paylocity')
+# Platforms that are built but switched off: none of their candidates or boards is checked (no request to any of their
+# hosts) unless the flag is passed. The nightly workflow passes none of them.
+GATED = {'paylocity': 'paylocity'}  # ats -> name of the command-line flag (--paylocity)
+PAYLOCITY_HOST = 'recruiting.paylocity.com'
+PAYLOCITY_ON = False  # set by main() from --paylocity: without it get() / get_robots() refuse every Paylocity address
+# Paylocity: this many companies in a row whose list gave no usable answer (an error, a page that is not a list, a
+# redirect elsewhere) end the platform's queue for this run. A refusal (HTTP 403 / 429) ends it at once.
+PAYLOCITY_STOP_AFTER_FAILURES = 5
 ROBOTS_AGENT = 'factpipe-jobs-index'
 
 
@@ -109,6 +122,7 @@ class Pacer:
         self.pause_until, self.in_row, self.ok_streak, self.stopped = 0.0, 0, 0, False
         self.refusals, self.pauses = 0, 0
         self.ends_at = time.time() + budget_s if budget_s else 0
+        self.failed_in_row = 0  # Paylocity: companies in a row without a usable answer (paylocity_answer)
 
     def wait(self):
         if self.interval <= 0 and not self.cooldown:
@@ -171,8 +185,50 @@ def _refused(pacer, code, retry_after):
     return not pacer.over()
 
 
-def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=None):
-    """-> (status, body) ; status 0 on network failure after retries. body (dict) -> JSON POST."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # urllib then raises HTTPError with the 3xx status
+
+
+_NO_REDIRECT = urllib.request.build_opener(_NoRedirect)
+
+
+def open_no_redirect(req, timeout=None):
+    """urlopen() that never follows a redirect (Paylocity: a company that is gone redirects to a "not found" page, and
+    any other redirect may lead to a sign-in page)."""
+    return _NO_REDIRECT.open(req, timeout=timeout)
+
+
+def is_paylocity_url(url):
+    """Any address of Paylocity (any host of paylocity.com)."""
+    host = (urllib.parse.urlsplit(url).hostname or '').lower()
+    return host == 'paylocity.com' or host.endswith('.paylocity.com')
+
+
+PAYLOCITY_URL_RX = re.compile(r'^https://recruiting\.paylocity\.com/(?:robots\.txt|recruiting/jobs/All/'
+                              r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
+
+
+def paylocity_guard(url, pacer):
+    """True for a Paylocity address (then: no redirect followed, HTTP 403 / 429 never repeated). Raises when Paylocity is
+    switched off, when the address is not robots.txt or a company's list, or when the platform already refused a
+    request in this run: no request is made then."""
+    if not is_paylocity_url(url):
+        return False
+    if not PAYLOCITY_ON:
+        raise RuntimeError(f'paylocity is switched off (no --paylocity): {url} not asked')
+    if not PAYLOCITY_URL_RX.match(url):
+        raise RuntimeError(f'not a Paylocity address validation reads: {url}')
+    if pacer.stopped:
+        raise RuntimeError(f'paylocity queue has ended for this run: {url} not asked')
+    return True
+
+
+def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=None, no_redirect=False):
+    """-> (status, body) ; status 0 on network failure after retries. body (dict) -> JSON POST.
+    no_redirect: a 3xx answer is returned as (status, its Location header), the Location is never requested."""
+    single = paylocity_guard(url, pacer)
+    no_redirect = no_redirect or single
     delay = 2
     attempt = -1
     while attempt < retries:
@@ -185,15 +241,19 @@ def get(url, pacer, retries=3, timeout=90, want_json=True, body=None, accept=Non
             headers['Content-Type'] = 'application/json'
         req = urllib.request.Request(url, data=data, headers=headers, method='POST' if data else 'GET')
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with (open_no_redirect if no_redirect else urllib.request.urlopen)(req, timeout=timeout) as r:
                 body = r.read()
                 _answered(pacer, r.status)
                 return r.status, (json.loads(body) if want_json else body.decode('utf-8', 'replace'))
         except urllib.error.HTTPError as e:
             ra = e.headers.get('Retry-After') if e.headers else None
+            if no_redirect and 300 <= e.code < 400:
+                return e.code, (e.headers.get('Location') if e.headers else None)
             if e.code == 429 and ra and ra.isdigit() and int(ra) > 300:
                 pacer.blocked = int(ra)  # long block: stop calling this host (circuit breaker), remember it
                 return 429, None
+            if single and e.code in (403, 429):
+                return e.code, None  # Paylocity refused: never asked again (check_paylocity ends the platform's queue)
             _answered(pacer, e.code)
             again = _refused(pacer, e.code, ra)
             if again is not None:
@@ -242,6 +302,8 @@ def board_host(ats, token):
         return f'{t}.pinpointhq.com'
     if ats == 'oracle':
         return f'{t.split("/")[0]}.oraclecloud.com'
+    if ats == 'paylocity':
+        return PAYLOCITY_HOST  # one host for every company
     return None
 
 
@@ -261,10 +323,14 @@ def robots_paths(ats, token):
     if ats == 'oracle':
         rest = '/hcmRestApi/resources/latest/recruitingCEJobRequisition'
         return [f'{rest}s', f'{rest}Details', '/hcmUI/CandidateExperience/']
+    if ats == 'paylocity':
+        return [f'/recruiting/jobs/All/{token.lower()}', '/Recruiting/Jobs/Details/']
     return []
 
 
 def api_url(ats, token, region=None):
+    if ats == 'paylocity':
+        return f'https://{PAYLOCITY_HOST}/recruiting/jobs/All/{token.lower()}'
     if ats == 'jazzhr':
         return f'https://{board_host(ats, token)}/apply'
     if ats == 'pinpoint':
@@ -407,7 +473,9 @@ ROBOTS_LOCK = threading.Lock()
 
 
 def get_robots(url, pacer, retries=1, timeout=30):
-    """GET robots.txt with Accept: text/plain -> (status, text, content_type); status 0 when unreachable."""
+    """GET robots.txt with Accept: text/plain -> (status, text, content_type); status 0 when unreachable.
+    Paylocity: no redirect followed (a 3xx is returned as its status = not allowed), HTTP 403 / 429 never repeated."""
+    single = paylocity_guard(url, pacer)
     delay = 2
     attempt = -1
     while attempt < retries:
@@ -415,10 +483,12 @@ def get_robots(url, pacer, retries=1, timeout=30):
         pacer.wait()
         req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'text/plain'})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with (open_no_redirect if single else urllib.request.urlopen)(req, timeout=timeout) as r:
                 _answered(pacer, r.status)
                 return r.status, r.read(512 * 1024).decode('utf-8', 'replace'), r.headers.get('Content-Type') or ''
         except urllib.error.HTTPError as e:
+            if single and (e.code in (403, 429) or 300 <= e.code < 400):
+                return e.code, '', (e.headers.get('Content-Type') if e.headers else '') or ''
             _answered(pacer, e.code)
             again = _refused(pacer, e.code, e.headers.get('Retry-After') if e.headers else None)
             if again:
@@ -493,6 +563,83 @@ def jazzhr_count_and_name(body):
     nm = re.fullmatch(r'(?i)(.{1,200}?)\s+-\s+Career Page', t)
     name = nm.group(1).strip() if nm else None
     return n, (None if not name or re.fullmatch(r'(?i)jazzhr|career page', name) else name)
+
+
+PAYLOCITY_ID_RX = re.compile(r'^[1-9]\d{0,14}$')
+
+
+def paylocity_count_and_name(body):
+    """A Paylocity company's list page -> (open jobs, company name); (None, None) if it is not such a page. Same rules
+    as paylocityPageData() / paylocity() / paylocityName() in actors/ats-jobs-feed/src/core/transform.js: the jobs are
+    the JSON object of the page's "window.pageData = {...}" script; postings for the company's own staff (IsInternal)
+    and entries without a job number or title are not counted. No field naming a person is read."""
+    if not isinstance(body, str):
+        return None, None
+    m = re.search(r'window\.pageData\s*=\s*(?=\{)', body)
+    if not m:
+        return None, None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(body, m.end())
+    except ValueError:
+        return None, None
+    if not isinstance(data, dict) or not isinstance(data.get('Jobs'), list):
+        return None, None
+    n = 0
+    for j in data['Jobs']:
+        if (isinstance(j, dict) and j.get('IsInternal') is not True and not isinstance(j.get('JobId'), bool)
+                and PAYLOCITY_ID_RX.match(str(j.get('JobId') if j.get('JobId') is not None else ''))
+                and isinstance(j.get('JobTitle'), str) and j['JobTitle'].strip()):
+            n += 1
+    name = data.get('ModuleTitle')
+    name = re.sub(r'\s+', ' ', name).strip() if isinstance(name, str) else ''
+    if not name:
+        t = re.search(r'<title>\s*([^<]{1,200}?)\s+-\s+Job Opportunities\s*</title>', body, re.I)
+        name = re.sub(r'\s+', ' ', html.unescape(t.group(1))).strip() if t else ''
+    return n, (name or None)
+
+
+def paylocity_answer(pacer, status, usable):
+    """Paylocity is one host: a refusal (HTTP 403 / 429) ends its queue for this run at once, and so do
+    PAYLOCITY_STOP_AFTER_FAILURES companies in a row without a usable answer."""
+    refused = status in (403, 429)
+    with pacer.lock:
+        pacer.failed_in_row = 0 if usable else pacer.failed_in_row + 1
+        stop = (refused or pacer.failed_in_row >= PAYLOCITY_STOP_AFTER_FAILURES) and not pacer.stopped
+        if stop:
+            pacer.stopped = True
+        n = pacer.failed_in_row
+    if stop:
+        log(f'paylocity: HTTP {status}: refused, not asked again; no further Paylocity request in this run' if refused
+            else f'paylocity: {n} companies in a row without a usable answer: no further Paylocity request in this run')
+
+
+def check_paylocity(rec, pacer):
+    """One company, after robots.txt of the host allowed it: its list page. No redirect followed, nothing repeated
+    after a refusal."""
+    status, body = get(api_url('paylocity', rec['token']), pacer, retries=1, timeout=60, want_json=False, accept='text/html, */*;q=0.1')
+    rec['status'] = status
+    if isinstance(status, int) and 300 <= status < 400:
+        if re.search(r'(?i)/jobnotfound(?:[/?#]|$)', body or ''):
+            # The host's answer for a company that does not exist (any more). Definitive; the page is never asked for.
+            rec.update({'status': 404, 'reason': f'no such company (HTTP {status} to the "job not found" page, not followed)'})
+            paylocity_answer(pacer, 404, True)
+            return rec
+        rec.update({'status': 'not_feed', 'reason': f'list redirects (HTTP {status}), not followed'})
+        paylocity_answer(pacer, status, False)
+        return rec
+    if status != 200:
+        paylocity_answer(pacer, status, False)
+        return rec
+    n, name = paylocity_count_and_name(body)
+    if n is None:
+        rec['status'] = 'not_feed'  # answered, but not a company's list page
+        paylocity_answer(pacer, status, False)
+        return rec
+    paylocity_answer(pacer, status, True)
+    rec['jobs'] = n
+    rec['name'] = name or rec['token']
+    rec['name_src'] = 'page' if name else 'token'
+    return rec
 
 
 def pinpoint_name(page):
@@ -643,6 +790,11 @@ def check(ats, token, region, pacers, prev=None):
         # Before any other call to the board's host: its robots.txt must allow the paths we read.
         r_status, r_text, r_type = host_robots(board_host(ats, token), pacers[ats])
         allowed, reason = robots_verdict(r_status, r_text, r_type, robots_paths(ats, token))
+        if ats == 'paylocity' and r_status in (403, 429):
+            # The one host refused its robots.txt: nothing is read (R1) and nothing is recorded against the company.
+            paylocity_answer(pacers[ats], r_status, False)
+            rec.update({'status': r_status, 'reason': reason})
+            return rec
         if not allowed:
             if robots_transient(r_status):
                 # 429 / 5xx / unreachable: "try later", not "keep out". Still never called (R1), but not a refusal.
@@ -652,6 +804,8 @@ def check(ats, token, region, pacers, prev=None):
             return rec
     if ats == 'oracle':
         return check_oracle(rec, pacers[ats])
+    if ats == 'paylocity':
+        return check_paylocity(rec, pacers[ats])
     if ats in ('jazzhr', 'pinpoint'):
         if ats == 'jazzhr':
             status, body = get(api_url(ats, token), pacers[ats], retries=2, timeout=90, want_json=False, accept='text/html')
@@ -763,7 +917,14 @@ def main():
     ap.add_argument('--max-new', type=int, default=0,
                     help='per ATS, check at most N never-checked candidates this run (0 = all); the rest wait for '
                          'the next run. Lets the nightly workflow work through workday_candidates.json incrementally.')
+    ap.add_argument('--paylocity', action='store_true',
+                    help='also check Paylocity Recruiting companies (paylocity_candidates.json and the Paylocity boards in '
+                         'boards.json). Without this flag no Paylocity host is contacted, even with --ats paylocity or --tokens.')
     args = ap.parse_args()
+    global PAYLOCITY_ON
+    PAYLOCITY_ON = bool(args.paylocity)
+    gated_off = {ats for ats, flag in GATED.items() if not getattr(args, flag)}
+    gated = {}
     only = {a for a in args.ats.split(',') if a}
     os.makedirs(os.path.dirname(CHECKPOINT), exist_ok=True)
 
@@ -807,6 +968,9 @@ def main():
     per_ats = {}
     new_count = {}
     for (ats, low, region), tok in sorted(todo.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
+        if ats in gated_off:
+            gated[ats] = gated.get(ats, 0) + 1
+            continue  # switched off: never checked, whatever --ats or --tokens say
         if (only and ats not in only) or ats in bans:
             continue
         if args.tokens and low not in {t.lower() for t in args.tokens.split(',')}:
@@ -832,6 +996,8 @@ def main():
             if new_count[ats] > args.max_new:
                 continue
         per_ats.setdefault(ats, []).append((tok, region))
+    if gated:
+        log('switched off, not checked (no request to their hosts):', {a: f'{n} candidates and boards, needs --{GATED[a]}' for a, n in gated.items()})
     deferred = {a: n - args.max_new for a, n in new_count.items() if args.max_new and n > args.max_new}
     if deferred:
         log('never-checked candidates left for later runs (--max-new):', deferred)
@@ -855,6 +1021,8 @@ def main():
     left_budget = {}
     with open(CHECKPOINT, 'a') as ck:
         def run(ats, tok, region):
+            if ats in gated_off:
+                return  # switched off (GATED): second lock behind the selection above
             if pacers[ats].blocked:
                 return  # host asked us to back off for a long time; leave the rest for the next run
             if sweep_ends_at and time.time() >= sweep_ends_at:
@@ -873,6 +1041,14 @@ def main():
             except Exception as e:  # noqa: BLE001 - one bad board never stops the sweep
                 rec = {'ats': ats, 'token': tok, 'status': -2, 'error': str(e)[:200], 'ts': time.time()}
             st = rec.get('status')
+            if ats == 'paylocity' and (st in (403, 429) or (st == -2 and pacers[ats].stopped)):
+                with lock:  # the platform refused us (or its queue ended while this company waited): untouched
+                    counter[f'left_{ats}'] = counter.get(f'left_{ats}', 0) + 1
+                return
+            if ats == 'paylocity' and st == 'not_feed' and prev and prev.get('status') == 200 and prev.get('jobs') and prev.get('ts', 0) >= time.time() - KEEP_PREV_DAYS * 86400:
+                with lock:  # tonight's answer was not a list page (a block or maintenance page): keep the last good result
+                    counter['kept'] = counter.get('kept', 0) + 1
+                return
             if st == 429 and pacers[ats].cooldown and (pacers[ats].over() or pacers[ats].blocked):
                 with lock:  # the platform's queue ended while this board was waiting: untouched, like the rest
                     counter[f'left_{ats}'] = counter.get(f'left_{ats}', 0) + 1
@@ -921,6 +1097,8 @@ def main():
         if pacers[ats].blocked:
             save_ban(ats, pacers[ats].blocked)
             log(f'{ats}: rate-limited (Retry-After {pacers[ats].blocked}s); ban recorded in state/bans.json, rest left for later')
+        if ats == 'paylocity' and counter.get('left_paylocity'):
+            log(f"paylocity: {counter['left_paylocity']} companies left untouched for the next run")
         if pacers[ats].refusals:
             log(f"{ats}: {pacers[ats].refusals} rate-limited answers (HTTP 429), {pacers[ats].pauses} pauses, "
                 f"{counter.get(f'left_{ats}', 0)} boards left for the next run")
