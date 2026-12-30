@@ -25,7 +25,8 @@ A second form, if the owner wants to keep the run fee: the Silver and Gold price
    before and after, and Bronze brought $74.93 of December's $84.37 to 12-29. Nothing suggests a lower Bronze
    price would bring more than it costs.
 2. Silver and Gold are where we lost. November: Silver bought 20,274 results for $62.06 (58% of the month),
-   in three purchases at Silver prices of $2.50 to $4.00. Since the Silver price became $5.60 on 12-10:
+   in three purchases: 11-03 at a Silver price of $2.40, 11-10 and 11-27 at $4.00 (price history in the
+   Apify API). So this buyer bought twice at $4.00. Since the Silver price became $5.60 on 12-10:
    $3.57 in Silver and $5.87 in Gold to 12-29. One buyer is not proof that price was the reason; it is the
    only evidence there is.
 3. Rivals at Silver / Gold per 1,000 (read 2026-12-30): fantastic-jobs $6.00 / $4.00 (1,670 users),
