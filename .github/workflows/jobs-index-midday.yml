@@ -1,0 +1,104 @@
+# Second daily build of the jobs index: Greenhouse, Lever, Ashby and Recruitee are read again (their public job-board
+# APIs; about 25 minutes, measured in the nightly build of 2026-12-29: Lever 24 min, Greenhouse 8, Ashby 4, Recruitee 4).
+# Every other platform is taken as the nightly build read it: Workday and Workable from the Mac file (branch
+# workday-data), Oracle, Personio, Teamtailor, Pinpoint and JazzHR from the file the nightly build saved (cache
+# jobs-index-carry-*). Those platforms are asked nothing here: no validation, no discovery, no Workday, Personio or
+# Oracle request. If a file is missing or too old its platforms would be absent, so the new index is published only
+# when it is not smaller than the live one (check_index_size.py); otherwise the live index stays and the run is green.
+name: jobs-index second daily build
+
+on:
+  schedule:
+    # GitHub starts this repository's scheduled jobs six to nine hours after the set time (see jobs-index.yml): set to
+    # 08:00 UTC, so it starts about 14:00-17:00 UTC, some ten hours after the nightly build.
+    - cron: '0 8 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+# The same group as the nightly build: the two never run at the same time.
+concurrency:
+  group: jobs-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: scripts/jobs_index
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The newest nightly build's reads (boards.jsonl.gz), board list (boards.json) and bans (bans.json).
+      - name: Restore the nightly build's reads
+        uses: actions/cache/restore@v4
+        with:
+          path: scripts/jobs_index/carry
+          key: jobs-index-carry-${{ github.run_id }}
+          restore-keys: jobs-index-carry-
+
+      - name: Use the nightly board list and bans
+        id: carry
+        run: |
+          if [ -s carry/boards.json ] && [ -s carry/boards.jsonl.gz ]; then
+            mkdir -p state
+            cp carry/bans.json state/bans.json 2>/dev/null || true
+            ls -l carry
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no reads of a nightly build found: nothing built, the live index stays"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch Workday and Workable boards read on the owner's Mac (branch workday-data)
+        if: steps.carry.outputs.found == 'true'
+        continue-on-error: true
+        run: |
+          if git fetch -q --depth 1 origin workday-data && git show FETCH_HEAD:workday_boards.jsonl.gz > workday_boards.jsonl.gz; then
+            git log -1 --format='%s' FETCH_HEAD
+          else
+            rm -f workday_boards.jsonl.gz; echo "no workday-data branch"
+          fi
+
+      # --ats: the only platforms asked anything. --oracle lets the Oracle rows of the nightly file in (no Oracle request
+      # is made: Oracle is not in --ats). The nightly file may be up to 40 hours old (one missed night); the Mac file
+      # up to 168 hours, as in the nightly build.
+      - name: Build slim index (Greenhouse, Lever, Ashby, Recruitee read again)
+        if: steps.carry.outputs.found == 'true'
+        timeout-minutes: 90
+        run: node --max-old-space-size=6144 build_index.mjs --codec br --boards carry/boards.json --ats greenhouse,lever,ashby,recruitee --boards-from workday_boards.jsonl.gz,carry/boards.jsonl.gz --boards-from-max-age-h 168,40 --boards-from-min-boards 500,500 --oracle --fetch-budget-min 60
+
+      - name: Compare with the live index
+        id: size
+        if: steps.carry.outputs.found == 'true'
+        run: |
+          curl -fsSL --retry 3 -o live_manifest.json "https://github.com/${{ github.repository }}/releases/download/jobs-index/manifest.json" || true
+          if python3 check_index_size.py index/manifest.json live_manifest.json; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::second daily build not published: smaller than the live index (see the step log)"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish (GitHub release assets)
+        if: steps.size.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          source ./publish_index.sh
+          publish_github_release "${{ github.repository }}"
+
+      - name: Build report
+        if: always()
+        run: cat index/build_report.json || true

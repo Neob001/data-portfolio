@@ -161,7 +161,12 @@ const { values: args } = parseArgs({
     'oracle-max-jobs': { type: 'string', default: '2000' }, // newest N jobs per site (200 per request)
     'oracle-site-budget-s': { type: 'string', default: '120' }, // stop paging one site after this long
     'oracle-budget-min': { type: 'string', default: '60' }, // stop starting Oracle sites after this long
+    // --boards-from takes several files, comma-separated (the second daily build: the Mac file + the platforms the
+    // nightly build read, see .github/workflows/jobs-index-midday.yml); --boards-from-max-age-h and
+    // --boards-from-min-boards then take one value per file (a single value applies to every file). A platform an
+    // earlier file gave is not added again from a later one. --emit-ats limits --emit-boards to these platforms.
     'emit-boards': { type: 'string', default: '' },
+    'emit-ats': { type: 'string', default: '' },
     'boards-from': { type: 'string', default: '' },
     'boards-from-max-age-h': { type: 'string', default: '36' },
     'boards-from-min-boards': { type: 'string', default: '500' },
@@ -593,6 +598,16 @@ export async function readBoardsFile(path, { maxAgeH = 36, minBoards = 500, now 
   return { ok: true, reason: null, end, items: kept, dropped, old_boards: oldBoards };
 }
 
+const fileReport = (ff) => ({ file: ff.file, used: ff.ok, reason: ff.reason, built_at: ff.end?.built_at || null, dropped_ats: ff.dropped || {},
+  old_boards: ff.old_boards || 0, ats: ff.ats, boards: ff.end?.boards ?? null, jobs: ff.end?.jobs ?? null });
+
+/** --boards-from a,b + --boards-from-max-age-h 168,40 + --boards-from-min-boards 500,100 -> one { path, maxAgeH, minBoards } per file. */
+export function boardsFileSpecs(files, maxAgeH = '36', minBoards = '500') {
+  const nth = (v, i) => { const p = String(v ?? '').split(',').map((x) => x.trim()); return Number(p[Math.min(i, p.length - 1)]); };
+  return String(files || '').split(',').map((x) => x.trim()).filter(Boolean)
+    .map((path, i) => ({ path, maxAgeH: nth(maxAgeH, i) || 36, minBoards: nth(minBoards, i) || 0 }));
+}
+
 async function main() {
   const t0 = Date.now();
   let boards = JSON.parse(await readFile(args.boards, 'utf8'));
@@ -624,20 +639,6 @@ async function main() {
     }
     boards = picked;
   }
-  let fromFile = null;
-  if (args['boards-from']) {
-    fromFile = await readBoardsFile(args['boards-from'], { maxAgeH: Number(args['boards-from-max-age-h']) || 36,
-      minBoards: Number(args['boards-from-min-boards']) || 0 });
-    fromFile.ats = [...new Set(fromFile.items.map((it) => it.board.ats))];
-    if (fromFile.ok) {
-      boards = boards.filter((b) => !fromFile.ats.includes(b.ats));
-      console.error(`boards from ${args['boards-from']}: ${fromFile.items.length} boards (${fromFile.ats.join(', ')}, built ${fromFile.end.built_at}) - not fetched tonight`);
-      for (const [a, n] of Object.entries(fromFile.dropped || {})) console.error(`boards from ${args['boards-from']}: ${a} left out (${n} boards; too few or older than ${Number(args['boards-from-max-age-h']) || 36} h) - fetched as usual`);
-    } else {
-      console.error(`boards from ${args['boards-from']} NOT used (${fromFile.reason}) - fetching as usual`);
-    }
-  }
-  console.error(`building index from ${boards.length} boards -> ${args.out}`);
   const writer = await new IndexWriter(resolve(args.out), { builtAt: new Date(), codec: args.codec, tech: !args['no-tech'] }).open();
   const stats = { ok: 0, failed: 0, empty: 0, by_ats: {} };
   // --emit-boards: every board added to the index is also written out (lines in add order, addBoard calls are serialized).
@@ -647,9 +648,11 @@ async function main() {
     const done = new Promise((res, rej) => { gz.pipe(createWriteStream(args['emit-boards'])).on('finish', res).on('error', rej); });
     emit = { gz, done, boards: 0, jobs: 0, empty: [], tried: {} };
     const add = writer.addBoard.bind(writer);
+    const emitOnly = new Set(args['emit-ats'].split(',').map((x) => x.trim()).filter(Boolean));
     // meta (Workday: { full: true|false } = read to the site's end or its job cap, or cut short) goes before `board`,
     // where merge_boards_file.py reads it without parsing the jobs.
     writer.addBoard = async (board, name, jobs, meta = null) => {
+      if (emitOnly.size && !emitOnly.has(board?.ats)) return add(board, name, jobs);
       if (jobs?.length) {
         if (!emit.gz.write(`${JSON.stringify({ read_at: new Date().toISOString(), ...(meta || {}), board, name, jobs })}\n`)) await new Promise((r) => emit.gz.once('drain', r));
         emit.boards += 1;
@@ -658,16 +661,35 @@ async function main() {
       return add(board, name, jobs);
     };
   }
-  if (fromFile?.ok) {
-    for (const it of fromFile.items) {
+  // --boards-from: one file after the other (read, add, free), so two large files are never in memory together.
+  const fromFiles = [];
+  const givenByFile = new Set();
+  for (const spec of boardsFileSpecs(args['boards-from'], args['boards-from-max-age-h'], args['boards-from-min-boards'])) {
+    const ff = await readBoardsFile(spec.path, { maxAgeH: spec.maxAgeH, minBoards: spec.minBoards });
+    // No Oracle row without --oracle (the same gate as for boards.json) and no platform twice. --skip-ats and bans do
+    // not apply here, as before: they stop requests, and a file costs none (Workable comes from the Mac file while banned).
+    ff.items = ff.items.filter((it) => (args.oracle || it.board.ats !== 'oracle') && !givenByFile.has(it.board.ats));
+    ff.file = spec.path;
+    ff.ats = [...new Set(ff.items.map((it) => it.board.ats))];
+    fromFiles.push(ff);
+    if (!ff.ok) {
+      console.error(`boards from ${spec.path} NOT used (${ff.reason}) - fetching as usual`);
+      continue;
+    }
+    boards = boards.filter((b) => !ff.ats.includes(b.ats));
+    console.error(`boards from ${spec.path}: ${ff.items.length} boards (${ff.ats.join(', ')}, built ${ff.end.built_at}) - not fetched in this build`);
+    for (const [a, n] of Object.entries(ff.dropped || {})) console.error(`boards from ${spec.path}: ${a} left out (${n} boards; too few or older than ${spec.maxAgeH} h) - fetched as usual`);
+    for (const it of ff.items) {
       await writer.addBoard(it.board, it.name, it.jobs);
-      const s = stats.by_ats[it.board.ats] || (stats.by_ats[it.board.ats] = { boards: 0, jobs: 0, failed: 0, source: 'boards-from', fetched: fromFile.end.built_at });
-      s.boards += 1;
-      s.jobs += it.jobs.length;
+      const st = stats.by_ats[it.board.ats] || (stats.by_ats[it.board.ats] = { boards: 0, jobs: 0, failed: 0, source: 'boards-from', fetched: ff.end.built_at_by_ats?.[it.board.ats] || ff.end.built_at });
+      st.boards += 1;
+      st.jobs += it.jobs.length;
       stats.ok += 1;
     }
-    fromFile.items = []; // free the memory
+    for (const a of ff.ats) givenByFile.add(a);
+    ff.items = []; // free the memory
   }
+  console.error(`building index from ${boards.length} boards -> ${args.out}`);
   const failures = [];
   const queues = new Map();
   for (const b of boards) (queues.get(b.ats) || queues.set(b.ats, []).get(b.ats)).push(b);
@@ -1124,8 +1146,9 @@ async function main() {
     himalayas: himalayas ? { ...himalayas, ...Object.fromEntries(Object.entries(manifest.agg?.himalayas || {})
       .filter(([k]) => ['jobs', 'duplicates_within_source', 'duplicates_of_employer_boards', 'jobs_of_covered_employers', 'with_description', 'bytes'].includes(k))),
     shards: manifest.agg?.himalayas?.shards?.length ?? 0, desc_files: manifest.agg?.himalayas?.desc?.length ?? 0 } : null,
-    boards_from: fromFile ? { file: args['boards-from'], used: fromFile.ok, reason: fromFile.reason, built_at: fromFile.end?.built_at || null, dropped_ats: fromFile.dropped || {}, old_boards: fromFile.old_boards || 0,
-      ats: fromFile.ats, boards: fromFile.end?.boards ?? null, jobs: fromFile.end?.jobs ?? null } : null,
+    // The first --boards-from file (the Mac file in both daily builds); further files in boards_from_more.
+    boards_from: fromFiles.length ? fileReport(fromFiles[0]) : null,
+    ...(fromFiles.length > 1 ? { boards_from_more: fromFiles.slice(1).map(fileReport) } : {}),
     jobs_before_dedupe: manifest.jobs_before_dedupe,
     jobs: manifest.jobs,
     shards: manifest.shards.length,
