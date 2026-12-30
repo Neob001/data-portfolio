@@ -52,6 +52,15 @@
 // WITHOUT --oracle its boards are left out even when boards.json has them: the rows have a new `ats` value, and an Actor
 // built before that value existed crashes on it (2026-11-17..19). Rebuild every jobs Actor first, then add the flag.
 // The sites of one pod share requisitions: a pod's sites are added together once all were read (mergeOraclePod).
+// Paylocity Recruiting (--paylocity, owner APPROVE 2026-12-30; off by default): every company's list page is on ONE host
+// (recruiting.paylocity.com/recruiting/jobs/All/<guid>), its jobs as JSON in the page; job pages carry the description
+// and pay. WITHOUT --paylocity no Paylocity address is ever asked (getText refuses it) and no Paylocity row enters the
+// index, whatever boards.json or a --boards-from file hold. With it: robots.txt first (once), two companies in flight,
+// >= 1 s between request starts (--paylocity-gap-ms can only slow it), no redirect followed, a refused request (HTTP
+// 403 / 429) never repeated: the first one ends every Paylocity request of the build. Lists are read longest-unread
+// first inside --paylocity-list-budget-min; companies not reached keep their last list for --paylocity-carry-days. Job
+// pages (pass 2) are read once per job, at most --paylocity-max-details per company and night, inside
+// --paylocity-budget-min, and kept in state/hosted/paylocity.json.gz.
 // Zero-token, deterministic. Needs node >= 22; imports only node builtins and the Actor's src/.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { gzipSync, gunzipSync, createGzip, createGunzip } from 'node:zlib';
@@ -65,7 +74,7 @@ import { execFile } from 'node:child_process';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '../../actors/ats-jobs-feed/src');
 const { fetchBoard, compactDetail, readJobPages, WORKDAY } = await import(join(SRC, 'feed.js'));
-const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod } = await import(join(SRC, 'core/transform.js'));
+const { boardHost, mergeJobDetail, himalayasJob, HIMALAYAS_API, mergeOraclePod, JOB_PAGE_ATS, PAYLOCITY_HOST } = await import(join(SRC, 'core/transform.js'));
 const { robotsVerdict } = await import(join(SRC, 'core/robots.js'));
 const { IndexWriter } = await import(join(SRC, 'index_writer.js'));
 const { fetchJson, FetchError } = await import(join(SRC, 'lib/http.js'));
@@ -91,12 +100,14 @@ const POLICY = {
   pinpoint: { workers: 3, gapMs: 500 },
   // Oracle pods answer a full list page in 1-13 s: 6 pods in flight, one request at a time each.
   oracle: { workers: 6, gapMs: 250 },
+  // Paylocity: ONE host for every company. Two companies in flight, never more than one request start per second.
+  paylocity: { workers: 2, gapMs: 1000 },
 };
+const PAYLOCITY_MIN_GAP_MS = 1000;
 const ONE_PER_HOST = new Set(['workday', 'oracle']); // several sites per host: one at a time
 const FEED_ATS = new Set(['personio', 'teamtailor']);
-const HOSTED_ATS = new Set(['jazzhr', 'pinpoint']);
-const ROBOTS_ATS = new Set(['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle']);
-const HOSTED_STATE = join(HERE, 'state', 'hosted');
+const HOSTED_ATS = new Set(['jazzhr', 'pinpoint', 'paylocity']);
+const ROBOTS_ATS = new Set(['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle', 'paylocity']);
 // JazzHR's public job sitemaps (listed in every applytojob.com robots.txt): which jobs are live, per company.
 const JAZZ_SITEMAP = (n) => `http://app.jazz.co/feeds/google/xml/${n}`;
 const JAZZ_SITEMAP_ROBOTS = 'https://app.jazz.co/robots.txt';
@@ -161,6 +172,14 @@ const { values: args } = parseArgs({
     'oracle-max-jobs': { type: 'string', default: '2000' }, // newest N jobs per site (200 per request)
     'oracle-site-budget-s': { type: 'string', default: '120' }, // stop paging one site after this long
     'oracle-budget-min': { type: 'string', default: '60' }, // stop starting Oracle sites after this long
+    paylocity: { type: 'boolean', default: false }, // also read the Paylocity Recruiting companies (see the note at the top)
+    'paylocity-budget-min': { type: 'string', default: '60' }, // no Paylocity request (list or job page) after this long
+    'paylocity-list-budget-min': { type: 'string', default: '35' }, // stop starting company lists after this long (job pages get the rest)
+    'paylocity-max-details': { type: 'string', default: '10' }, // new job pages read per company per night
+    'paylocity-carry-days': { type: 'string', default: '7' }, // a company not read tonight keeps its last list this long (0 = never carried)
+    'paylocity-gap-ms': { type: 'string', default: '0' }, // between request starts; 0 = 1000, never below 1000
+    bans: { type: 'string', default: join(HERE, 'state', 'bans.json') }, // rate-limit bans recorded by validate_boards.py (tests: a temp file)
+    'hosted-state': { type: 'string', default: join(HERE, 'state', 'hosted') }, // JazzHR / Pinpoint / Paylocity state between nights (tests: a temp dir)
     // --boards-from takes several files, comma-separated (the second daily build: the Mac file + the platforms the
     // nightly build read, see .github/workflows/jobs-index-midday.yml); --boards-from-max-age-h and
     // --boards-from-min-boards then take one value per file (a single value applies to every file). A platform an
@@ -172,6 +191,7 @@ const { values: args } = parseArgs({
     'boards-from-min-boards': { type: 'string', default: '500' },
   },
 });
+const HOSTED_STATE = resolve(args['hosted-state']);
 
 const UA = 'factpipe-jobs-index/1.0 (+https://apify.com/factpipe; job-board syndication)';
 const ROBOTS_AGENT = 'factpipe-jobs-index';
@@ -201,14 +221,28 @@ async function curlJson(url, { retries = 3, timeoutMs = 180000, minDelayMs = 200
   throw lastErr;
 }
 
+/** Any address of Paylocity (any host of paylocity.com). */
+export const isPaylocityUrl = (url) => /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?(?:[^/?#:]*\.)?paylocity\.com(?::\d+)?(?:[/?#]|$)/i.test(String(url));
+/** The three kinds of address the build reads there: robots.txt, a company's list, a job page. */
+export const PAYLOCITY_URL = new RegExp(`^https://${PAYLOCITY_HOST.replaceAll('.', '\\.')}/(?:robots\\.txt|recruiting/jobs/All/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|Recruiting/Jobs/Details/[1-9]\\d{0,14})$`);
+let paylocityRefused = 0; // HTTP status of the first refused Paylocity request of this build (403 / 429)
+
 /**
  * fetchText-compatible GET for robots.txt (Workday, Personio, Teamtailor hosts) and the Personio / Teamtailor feeds:
  * opts { accept, meta, retries, timeoutMs } like defaultFetchText in core/feed.js. 429 / 5xx / network errors are
  * retried with backoff; other HTTP errors throw a FetchError with .status. Company pages are never fetched here
  * (names come from boards.json).
  */
-async function getText(url, { accept = null, meta = false, retries = 2, timeoutMs = 60000 } = {}) {
-  if (!url.endsWith('/robots.txt') && !/\/xml(?:\?language=en)?$|\/jobs\.rss(?:\?offset=\d+)?$/.test(url)
+export async function getText(url, { accept = null, meta = false, retries = 2, timeoutMs = 60000 } = {}) {
+  // Paylocity: nothing without --paylocity; with it only robots.txt, a company's list and a job page of the one host,
+  // and nothing more once it refused a request in this build. No redirect followed, a 429 not repeated.
+  const paylocity = isPaylocityUrl(url);
+  if (paylocity) {
+    if (!args.paylocity) throw new Error(`paylocity is switched off (no --paylocity): ${url} not asked`);
+    if (!PAYLOCITY_URL.test(url)) throw new Error(`not a Paylocity address this build reads: ${url}`);
+    if (paylocityRefused) throw Object.assign(new FetchError(`paylocity refused a request earlier in this build (HTTP ${paylocityRefused}): ${url} not asked`, 'blocked', paylocityRefused), { notAsked: true });
+  }
+  if (!paylocity && !url.endsWith('/robots.txt') && !/\/xml(?:\?language=en)?$|\/jobs\.rss(?:\?offset=\d+)?$/.test(url)
     && !/^https:\/\/[a-z0-9-]+\.applytojob\.com\/apply(?:\/[A-Za-z0-9]{6,80}\/[^/?#]*)?$/.test(url)
     && !/^https:\/\/[a-z0-9-]+\.pinpointhq\.com\/(?:postings\.json|(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?postings\/[0-9a-f-]{8,})$/.test(url)
     && !/^http:\/\/app\.jazz\.co\/feeds\/google\/xml\/\d$/.test(url)) throw new Error(`name from boards.json, not ${url}`);
@@ -218,25 +252,38 @@ async function getText(url, { accept = null, meta = false, retries = 2, timeoutM
     let status;
     let text;
     let contentType;
+    let location = null;
     try {
       if (args.transport === 'curl') {
-        const { stdout } = await execFileP('curl', ['-sS', '-L', '--compressed', '--max-time', String(Math.ceil(timeoutMs / 1000)), '-A', UA,
-          ...(accept ? ['-H', `accept: ${accept}`] : []), '-w', '\n%{http_code} %{content_type}', url], { maxBuffer: 256 * 1024 * 1024 });
+        // (Paylocity: no -L, and the address a redirect names is reported on a line of its own, never asked.)
+        const { stdout } = await execFileP('curl', ['-sS', ...(paylocity ? [] : ['-L']), '--compressed', '--max-time', String(Math.ceil(timeoutMs / 1000)), '-A', UA,
+          ...(accept ? ['-H', `accept: ${accept}`] : []), '-w', `${paylocity ? '\n%{redirect_url}' : ''}\n%{http_code} %{content_type}`, url], { maxBuffer: 256 * 1024 * 1024 });
         const nl = stdout.lastIndexOf('\n');
         const tail = stdout.slice(nl + 1);
         status = Number(tail.split(' ')[0]);
         contentType = tail.slice(tail.indexOf(' ') + 1);
         text = stdout.slice(0, nl);
+        if (paylocity) {
+          const nl2 = text.lastIndexOf('\n');
+          location = text.slice(nl2 + 1) || null;
+          text = text.slice(0, Math.max(0, nl2));
+        }
       } else {
-        const res = await fetch(url, { headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+        const res = await fetch(url, { headers: { 'User-Agent': UA, ...(accept ? { accept } : {}) }, redirect: paylocity ? 'manual' : 'follow', signal: AbortSignal.timeout(timeoutMs) });
         status = res.status;
         contentType = res.headers.get('content-type') || '';
+        if (paylocity && status >= 300 && status < 400) location = res.headers.get('location');
         text = await res.text();
       }
     } catch (e) {
       last = new FetchError(`GET failed at ${url}: ${String(e.stderr || e.message).trim().slice(0, 200)}`, e.code === 28 || e.name === 'TimeoutError' ? 'timeout' : 'site_down');
       continue;
     }
+    if (paylocity && (status === 403 || status === 429)) {
+      paylocityRefused = status; // the one host has refused us: no request is repeated and no further one is made in this build
+      throw new FetchError(`HTTP ${status} at ${url}`, 'blocked', status);
+    }
+    if (paylocity && status >= 300 && status < 400) throw Object.assign(new FetchError(`HTTP ${status} at ${url} (redirect, not followed)`, 'http_error', status), { location });
     if (status === 429 || status >= 500) { last = new FetchError(`HTTP ${status} at ${url}`, status === 429 ? 'blocked' : 'site_down', status); continue; }
     if (status < 200 || status >= 300) throw new FetchError(`HTTP ${status} at ${url}`, status === 403 ? 'blocked' : 'http_error', status);
     return meta ? { status, text, contentType } : text;
@@ -455,6 +502,7 @@ function pacer(gapMs) {
 // robots.txt rule R1 is unchanged: a board is never read until its host's robots.txt was read with a 2xx.
 // The queue stops for the night after `maxCooldowns` pauses in a row without one successful board, or at once when a host
 // asks for more than `stopRetryAfterMs` via Retry-After.
+const PAYLOCITY_STOP_AFTER_FAILURES = 5; // companies in a row whose list gave an error: the queue ends for the night
 const RATE_LIMIT = { firstCooldownMs: 30000, maxCooldownMs: 300000, maxCooldowns: 16, maxGapMs: 2000, retriesPerBoard: 2,
   speedUpAfter: 50, stopRetryAfterMs: 600000, stopAfterRefusals: 20 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
@@ -464,7 +512,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 async function loadHosted(ats) {
   try {
     const d = JSON.parse(gunzipSync(await readFile(join(HOSTED_STATE, `${ats}.json.gz`))).toString('utf8'));
-    return { boards: d.boards || {}, details: d.details || {} };
+    return { boards: d.boards || {}, details: d.details || {}, ...(d.tried ? { tried: d.tried } : {}) };
   } catch { return { boards: {}, details: {} }; }
 }
 
@@ -475,7 +523,9 @@ async function saveHosted(ats, state) {
   const details = Object.fromEntries(Object.entries(state.details).filter(([id]) => live.has(id)));
   await mkdir(HOSTED_STATE, { recursive: true });
   const tmp = join(HOSTED_STATE, `${ats}.json.gz.tmp`);
-  await writeFile(tmp, gzipSync(Buffer.from(JSON.stringify({ version: 1, saved_at: new Date().toISOString(), boards: state.boards, details })), { level: 6 }));
+  // tried (Paylocity): when a company was last asked, whatever came of it; forgotten after 30 days.
+  const tried = state.tried ? Object.fromEntries(Object.entries(state.tried).filter(([, at]) => Date.now() - Date.parse(at) < 30 * 86400000)) : null;
+  await writeFile(tmp, gzipSync(Buffer.from(JSON.stringify({ version: 1, saved_at: new Date().toISOString(), boards: state.boards, details, ...(tried ? { tried } : {}) })), { level: 6 }));
   await rename(tmp, join(HOSTED_STATE, `${ats}.json.gz`));
   return { boards: Object.keys(state.boards).length, jobs: live.size, details: Object.keys(details).length };
 }
@@ -518,8 +568,15 @@ const jazzId = (job) => String(job.job_id).split(':').pop();
  * JazzHR: boards whose sitemap jobs changed (or never read) are read, never-read first, in daily-rotated order;
  * unchanged boards are carried from the cache (pass 2 still reads their missing job pages).
  */
-function planHosted(ats, list, state, live, { refreshDays, carryDays, now = Date.now() }) {
+export function planHosted(ats, list, state, live, { refreshDays, carryDays, now = Date.now() }) {
   const ageDays = (b) => (now - Date.parse(b?.fetched_at || 0)) / 86400000;
+  if (ats === 'paylocity') {
+    // Longest-unread first (never asked first): what one night's list budget leaves behind is first the next night. A
+    // try that stored nothing (no open job, failed) counts as a read here, or such companies would be first every night.
+    const last = Object.fromEntries(list.map((b) => { const tok = String(b.token).toLowerCase(); return [`${b.ats}:${b.token}`, state.boards[tok]?.fetched_at]; }));
+    const tried = Object.fromEntries(list.map((b) => [`${b.ats}:${b.token}`, state.tried?.[String(b.token).toLowerCase()]]));
+    return { order: oldestFirst(list, latestOf(last, tried)), carry: [], unchanged: new Set() };
+  }
   if (ats !== 'jazzhr' || !live) return { order: rotateDaily(list), carry: [], unchanged: new Set() };
   const order = [];
   const carry = [];
@@ -616,14 +673,30 @@ async function main() {
   const skip = new Set(args['skip-ats'].split(',').filter(Boolean));
   // Honour rate-limit bans recorded by validate_boards.py (state/bans.json).
   try {
-    const bans = JSON.parse(await readFile(join(HERE, 'state', 'bans.json'), 'utf8'));
-    for (const [ats, until] of Object.entries(bans)) if (until * 1000 > Date.now()) { skip.add(ats); console.error(`${ats}: skipped, banned until ${new Date(until * 1000).toISOString()}`); }
+    const bans = JSON.parse(await readFile(args.bans, 'utf8'));
+    for (const [ats, until] of Object.entries(bans)) {
+      if (!(until * 1000 > Date.now())) continue;
+      if (ats === 'paylocity') {
+        // Paylocity asked validation to stay away for a long time: no request tonight (getText refuses every Paylocity
+        // address), but its companies stay in the queue so that their last lists are carried over.
+        paylocityRefused = 429;
+        console.error(`paylocity: no request tonight, banned until ${new Date(until * 1000).toISOString()}; the last lists are carried over`);
+        continue;
+      }
+      skip.add(ats);
+      console.error(`${ats}: skipped, banned until ${new Date(until * 1000).toISOString()}`);
+    }
   } catch { /* no bans */ }
   if (skip.size) boards = boards.filter((b) => !skip.has(b.ats));
   if (!args.oracle) {
     const n = boards.length;
     boards = boards.filter((b) => b.ats !== 'oracle');
     if (boards.length < n) console.error(`oracle: ${n - boards.length} boards left out (no --oracle)`);
+  }
+  if (!args.paylocity) {
+    const n = boards.length;
+    boards = boards.filter((b) => b.ats !== 'paylocity');
+    if (boards.length < n) console.error(`paylocity: ${n - boards.length} boards left out (no --paylocity)`);
   }
   const limit = Number(args.limit) || 0;
   if (limit && boards.length > limit) {
@@ -668,7 +741,7 @@ async function main() {
     const ff = await readBoardsFile(spec.path, { maxAgeH: spec.maxAgeH, minBoards: spec.minBoards });
     // No Oracle row without --oracle (the same gate as for boards.json) and no platform twice. --skip-ats and bans do
     // not apply here, as before: they stop requests, and a file costs none (Workable comes from the Mac file while banned).
-    ff.items = ff.items.filter((it) => (args.oracle || it.board.ats !== 'oracle') && !givenByFile.has(it.board.ats));
+    ff.items = ff.items.filter((it) => (args.oracle || it.board.ats !== 'oracle') && (args.paylocity || it.board.ats !== 'paylocity') && !givenByFile.has(it.board.ats));
     ff.file = spec.path;
     ff.ats = [...new Set(ff.items.map((it) => it.board.ats))];
     fromFiles.push(ff);
@@ -706,12 +779,14 @@ async function main() {
   const hostedCfg = {
     refreshDays: Number(args['jazzhr-refresh-days']) || 7,
     carryDays: Number(args['hosted-carry-days']) || 3,
-    maxDetails: { jazzhr: Number(args['jazzhr-max-details']) || 0, pinpoint: Number(args['pinpoint-max-details']) || 0 },
+    maxDetails: { jazzhr: Number(args['jazzhr-max-details']) || 0, pinpoint: Number(args['pinpoint-max-details']) || 0, paylocity: Number(args['paylocity-max-details']) || 0 },
+    carryDaysOf: (a) => (a === 'paylocity' ? (/^\d+(\.\d+)?$/.test(args['paylocity-carry-days']) ? Number(args['paylocity-carry-days']) : 7) : hostedCfg.carryDays),
   };
   /** Load a JazzHR / Pinpoint queue's state + (JazzHR) tonight's sitemaps -> its read order. Runs inside that queue, so the
    * sitemap download never delays the other platforms. */
   async function prepareHosted(a, list) {
     const state = await loadHosted(a);
+    if (a === 'paylocity') state.tried ||= {};
     const ts = Date.now();
     const live = a === 'jazzhr' ? await jazzSitemaps(Number(args['jazzhr-sitemaps'])) : null;
     if (a === 'jazzhr') console.error(`  jazzhr sitemaps read in ${((Date.now() - ts) / 1000).toFixed(0)}s`);
@@ -724,7 +799,7 @@ async function main() {
   const carriedJobs = (a, b, { requireFresh = true } = {}) => {
     const h = hosted[a];
     const cached = h?.state.boards[String(b.token).toLowerCase()];
-    if (!cached || (requireFresh && (Date.now() - Date.parse(cached.fetched_at || 0)) / 86400000 > hostedCfg.carryDays)) return null;
+    if (!cached || (requireFresh && (Date.now() - Date.parse(cached.fetched_at || 0)) / 86400000 > hostedCfg.carryDaysOf(a))) return null;
     // Drop jobs that left the sitemaps since the board was read (closed); jobs the sitemaps never listed stay.
     const ids = h.live?.get(String(b.token).toLowerCase()) || new Set();
     const listedThen = new Set(cached.sm || []);
@@ -741,10 +816,16 @@ async function main() {
     teamtailor: t0 + (Number(args['teamtailor-budget-min']) || 45) * 60000,
     ...(args.oracle ? { oracle: t0 + (Number(args['oracle-budget-min']) || 60) * 60000 } : {}),
   };
+  // Paylocity: its lists stop at queueEndsAt.paylocity (--paylocity-list-budget-min), its job pages (pass 2) at plCfg.endsAt.
+  const plCfg = { endsAt: t0 + (Number(args['paylocity-budget-min']) || 60) * 60000, gapMs: Math.max(PAYLOCITY_MIN_GAP_MS, Number(args['paylocity-gap-ms']) || 0) };
+  if (args.paylocity) queueEndsAt.paylocity = Math.min(plCfg.endsAt, t0 + (Number(args['paylocity-list-budget-min']) || 35) * 60000);
   const fetchBudgetMin = Number(args['fetch-budget-min']) || 0;
   if (fetchBudgetMin > 0) {
     for (const a of queues.keys()) queueEndsAt[a] = Math.min(queueEndsAt[a] ?? Infinity, t0 + fetchBudgetMin * 60000);
+    plCfg.endsAt = Math.min(plCfg.endsAt, t0 + fetchBudgetMin * 60000);
   }
+  /** When pass 2 (job pages) of a JazzHR / Pinpoint / Paylocity queue ends. */
+  const pagesEndAt = (a) => (a === 'paylocity' ? plCfg.endsAt : queueEndsAt[a]);
   const queueDone = (a) => { (stats.queue_minutes ||= {})[a] = Math.round((Date.now() - t0) / 6000) / 10; };
   const wdCfg = {
     maxJobs: Number(args['workday-max-jobs']) || 300,
@@ -797,6 +878,7 @@ async function main() {
     const list = HOSTED_ATS.has(ats) ? await prepareHosted(ats, queued) : queued;
     let pol = POLICY[ats] || { workers: 2, gapMs: 500 };
     if (ats === 'workday') pol = { workers: Number(args['workday-workers']) || pol.workers, gapMs: Number(args['workday-gap-ms']) || pol.gapMs };
+    if (ats === 'paylocity') pol = { workers: pol.workers, gapMs: plCfg.gapMs };
     const wait = pacer(pol.gapMs);
     let next = 0;
     const getJson = args.transport === 'curl' ? curlJson : fetchJson;
@@ -812,8 +894,10 @@ async function main() {
     const tries = new Map(); // board -> rate-limited attempts
     let okStreak = 0; // successful boards since the last 429 (or the last speed-up)
     let refusedInRow = 0; // Oracle: sites that answered 403 (robots.txt or data) without a success in between
+    let failedInRow = 0; // Paylocity: companies in a row whose list gave an error (not: no such company)
     const ok429 = () => {
       refusedInRow = 0;
+      failedInRow = 0;
       cooldowns = 0;
       okStreak += 1;
       if (okStreak >= RATE_LIMIT.speedUpAfter && wait.gap() > pol.gapMs) { okStreak = 0; wait.fast(); }
@@ -864,6 +948,17 @@ async function main() {
           } else if (!ok) A.other_errors += 1;
         } });
     };
+    /** Boards not reached tonight keep their last read (<= the carry days old, JazzHR jobs filtered by tonight's sitemaps). */
+    const carryRest = async (rest) => {
+      for (const b of rest) {
+        const c = carriedJobs(ats, b, { requireFresh: !hosted[ats].unchanged.has(String(b.token).toLowerCase()) });
+        if (!c?.jobs.length) continue;
+        addLock = addLock.then(() => writer.addBoard({ ats: b.ats, token: b.token }, c.name || b.name || b.token, c.jobs));
+        await addLock;
+        hosted[ats].carried_boards += 1;
+        hosted[ats].carried_jobs += c.jobs.length;
+      }
+    };
     await Promise.all(Array.from({ length: pol.workers }, async () => {
       while (next < list.length) {
         if (!stopped && pauseUntil > Date.now() && !(queueEndsAt[ats] && Date.now() >= queueEndsAt[ats])) {
@@ -876,27 +971,19 @@ async function main() {
           stats.skipped_budget = (stats.skipped_budget || 0) + rest.length;
           (stats.skipped_budget_by_ats ||= {})[ats] = (stats.skipped_budget_by_ats[ats] || 0) + rest.length;
           console.error(`  ${ats}: time budget spent - skipping its remaining ${rest.length} boards this build`);
-          if (HOSTED_ATS.has(ats)) {
-            // Boards not reached tonight keep their last read (<= --hosted-carry-days old, JazzHR jobs filtered by tonight's sitemaps).
-            for (const b of rest) {
-              const c = carriedJobs(ats, b, { requireFresh: !hosted[ats].unchanged.has(String(b.token).toLowerCase()) });
-              if (!c?.jobs.length) continue;
-              addLock = addLock.then(() => writer.addBoard({ ats: b.ats, token: b.token }, c.name || b.name || b.token, c.jobs));
-              await addLock;
-              hosted[ats].carried_boards += 1;
-              hosted[ats].carried_jobs += c.jobs.length;
-            }
-          }
+          if (HOSTED_ATS.has(ats)) await carryRest(rest);
           break;
         }
         if (stopped || cooldowns > RATE_LIMIT.maxCooldowns) {
-          if (next < list.length) {
-            stats.skipped_rate_limited = (stats.skipped_rate_limited || 0) + (list.length - next);
-            (stats.skipped_rate_limited_by_ats ||= {})[ats] = (stats.skipped_rate_limited_by_ats[ats] || 0) + (list.length - next);
-            console.error(`  ${ats}: ${stats.by_ats[ats]?.stopped_by || (stopped ? 'stopped' : `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`)} - skipping its remaining ${list.length - next} boards this build`);
+          const rest = list.slice(next);
+          next = list.length; // claim the rest before any await (the other workers stop here)
+          if (rest.length) {
+            stats.skipped_rate_limited = (stats.skipped_rate_limited || 0) + rest.length;
+            (stats.skipped_rate_limited_by_ats ||= {})[ats] = (stats.skipped_rate_limited_by_ats[ats] || 0) + rest.length;
+            console.error(`  ${ats}: ${stats.by_ats[ats]?.stopped_by || (stopped ? 'stopped' : `still rate-limited after ${RATE_LIMIT.maxCooldowns} pauses`)} - skipping its remaining ${rest.length} boards this build`);
           }
           stopped = true;
-          next = list.length;
+          if (ats === 'paylocity') await carryRest(rest); // stopped tonight: the companies not asked keep their last list
           break;
         }
         if (ONE_PER_HOST.has(ats)) {
@@ -960,11 +1047,14 @@ async function main() {
           if (hs) {
             s.jobs_robots_dropped = (s.jobs_robots_dropped || 0) + r.robots_dropped;
             const tok = String(b.token).toLowerCase();
+            if (hs.tried) hs.tried[tok] = new Date().toISOString();
+            // Paylocity: a list page that names no company takes the name validation stored (never the GUID).
+            if (ats === 'paylocity' && !r.company_name) r.jobs = r.jobs.map((j) => ({ ...j, company_name: b.name || j.company_name }));
             if (r.jobs.length) {
               // The list result, without the description when the job page holds it (JazzHR: kept in details).
               hs.boards[tok] = { name: r.company_name || b.name || b.token, fetched_at: r.jobs[0].fetched_at,
                 ...(hosted[ats].live ? { sm: [...(hosted[ats].live.get(tok) || [])] } : {}),
-                jobs: r.jobs.map((j) => ({ ...j, description_text: ats === 'jazzhr' ? null : (j.description_text || '').slice(0, 1500) || null })) };
+                jobs: r.jobs.map((j) => ({ ...j, description_text: JOB_PAGE_ATS.includes(ats) ? null : (j.description_text || '').slice(0, 1500) || null })) };
               hosted[ats].pass2.push({ board, name: r.company_name || b.name || b.token, jobs: r.jobs, read: true });
             } else { delete hs.boards[tok]; stats.empty += 1; }
             ok429();
@@ -994,7 +1084,24 @@ async function main() {
         } catch (e) {
           if (site?.notAsked || (site?.gaveUp && !site.refused && !site.pages)) { s.not_asked = (s.not_asked || 0) + 1; continue; } // the queue ended before it gave anything: neither read nor refused
           if (!(ats === 'workday' && e.status === 429 && !site && (tries.get(b) || 0) < RATE_LIMIT.retriesPerBoard)) siteDone(site?.gaveUp || e.status === 429 ? 'refused' : 'failed');
-          if (e.status === 429) {
+          if (ats === 'paylocity') {
+            // One host for every company. A refused request (HTTP 403 / 429, robots.txt or list) ends the queue for the
+            // night at once: nothing is repeated, no pause-and-go-on. So do several companies in a row whose list gave
+            // an error or a page that is not a list (a block page, a maintenance page, a redirect elsewhere): the
+            // platform is not answering as it should. "No such company" (HTTP 404, gone) is a normal answer, and so is a
+            // robots.txt that was read and disallows our paths (R1: every company is then forgotten, without a request).
+            // After a stop the companies not asked keep their last list for --paylocity-carry-days (nothing is read).
+            if (hosted[ats]?.state.tried && !e.notAsked) hosted[ats].state.tried[String(b.token).toLowerCase()] = new Date().toISOString();
+            const no = e.status === 403 || e.status === 429 || (e.robots && /\bHTTP (?:403|429)\b/.test(e.message));
+            if (e.gone || (e.robots && !e.transient && !no)) failedInRow = 0; else failedInRow += 1;
+            if (no) s.refused = (s.refused || 0) + 1;
+            if (!stopped && (no || failedInRow >= PAYLOCITY_STOP_AFTER_FAILURES)) {
+              stopped = true;
+              s[no ? 'stopped_refused' : 'stopped_failing'] = true;
+              s.stopped_by = no ? `HTTP ${e.status || e.message.match(/\bHTTP (\d{3})\b/)?.[1]} (${e.robots ? 'robots.txt' : 'list'}): refused, nothing repeated` : `${failedInRow} companies in a row failed (${e.failureClass || 'error'})`;
+              console.error(`  ${ats}: ${s.stopped_by} - no further Paylocity request tonight`);
+            }
+          } else if (e.status === 429) {
             // keepPages, the site gave up: its refusals were counted and waited out in keepPages (feed.js rethrows a
             // refused robots.txt as a new error, so the site's own flag is what tells). Not put back in the queue.
             const counted = Boolean(e.counted || site?.gaveUp);
@@ -1069,14 +1176,16 @@ async function main() {
       if (c?.jobs.length) items.push({ board: { ats: b.ats, token: b.token }, name: c.name || b.name || b.token, jobs: c.jobs, read: false });
     }
     h.carry = [];
-    const deadline = { hasTimeFor: (ms) => Date.now() + ms < queueEndsAt[ats] + 60000 };
+    const deadline = { hasTimeFor: (ms) => Date.now() + ms < pagesEndAt(ats) + (ats === 'paylocity' ? 0 : 60000) };
+    let pagesStopped = false; // Paylocity: a job page was refused (HTTP 403 / 429)
     let k = 0;
     await Promise.all(Array.from({ length: pol.workers }, async () => {
       while (k < items.length) {
         const it = items[k];
         k += 1;
         let jobs = it.jobs;
-        if (Date.now() < queueEndsAt[ats] && hostedCfg.maxDetails[ats] > 0 && jobs.some((j) => !(j.job_id in h.state.details))) {
+        // Paylocity: no job page once a list (stopped) or a job page (pagesStopped) was refused or the lists kept failing.
+        if (Date.now() < pagesEndAt(ats) && !(ats === 'paylocity' && (pagesStopped || stopped)) && hostedCfg.maxDetails[ats] > 0 && jobs.some((j) => !(j.job_id in h.state.details))) {
           try {
             const p = await readJobPages(it.board, jobs, { fetchText: politeGetText, robotsCache, robotsAgent: ROBOTS_AGENT,
               maxDetails: hostedCfg.maxDetails[ats], knownDetails: known, deadline });
@@ -1084,7 +1193,13 @@ async function main() {
             s.job_pages_read = (s.job_pages_read || 0) + p.details.size;
             s.job_pages_failed = (s.job_pages_failed || 0) + p.details_failed;
             s.jobs_closed_on_page = (s.jobs_closed_on_page || 0) + p.closed;
-            for (const [id, d] of p.details) h.state.details[id] = compactDetail(d, ats === 'jazzhr');
+            for (const [id, d] of p.details) h.state.details[id] = compactDetail(d, JOB_PAGE_ATS.includes(ats));
+            if (ats === 'paylocity' && p.refused && !pagesStopped) {
+              pagesStopped = true;
+              s.job_pages_refused = (s.job_pages_refused || 0) + 1;
+              s.stopped_refused_pages = true;
+              console.error(`  ${ats}: a job page answered HTTP ${p.refused} - no further Paylocity request tonight`);
+            }
             for (const id of p.no_data) h.state.details[id] = {}; // page without JobPosting data: not read again
             if (p.closed) {
               const open = new Set(p.jobs.map((j) => j.job_id));
@@ -1136,6 +1251,8 @@ async function main() {
     workday_limits: { max_jobs_per_site: wdCfg.maxJobs, site_budget_s: wdCfg.siteBudgetMs / 1000, queue_budget_min: (wdCfg.endsAt - t0) / 60000,
       keep_pages: wdCfg.keepPages, refusal_budget: wdCfg.refusalBudget, quick_repeat: wdCfg.quickRepeat },
     oracle_limits: args.oracle ? { max_jobs_per_site: orCfg.maxJobs, site_budget_s: orCfg.siteBudgetMs / 1000 } : null,
+    paylocity_limits: args.paylocity ? { gap_ms: plCfg.gapMs, max_new_job_pages_per_company: hostedCfg.maxDetails.paylocity, carry_days: hostedCfg.carryDaysOf('paylocity'),
+      list_budget_min: (queueEndsAt.paylocity - t0) / 60000, queue_budget_min: (plCfg.endsAt - t0) / 60000 } : null,
     queue_budget_min: Object.fromEntries(Object.entries(queueEndsAt).map(([a, at]) => [a, (at - t0) / 60000])),
     boards_skipped_budget_by_ats: stats.skipped_budget_by_ats || {},
     fetch_budget_min: fetchBudgetMin || null,
