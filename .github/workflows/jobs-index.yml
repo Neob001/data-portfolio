@@ -4,7 +4,10 @@ name: jobs-index daily
 
 on:
   schedule:
-    - cron: '0 3 * * *'   # 03:00 UTC
+    # GitHub starts this repository's scheduled jobs six to eight hours after the set time (every night 12-17..12-29:
+    # set 03:00 UTC, started 09:00-11:06, index published about 13:20). Set to 20:00 UTC so the build starts about
+    # 02:00-04:00 and the index, holding the whole previous day's postings, is out by about 06:30 UTC.
+    - cron: '0 20 * * *'   # 20:00 UTC, see above
   workflow_dispatch: {}
   push:
     branches: [main]

@@ -12,7 +12,7 @@ import {
   parseBoardRef, parseWorkdayRef, apiUrlFor, boardUrlFor, boardKey, workdayDetailUrl, workdayPostedAt, workdayJobId,
   workdayWorkplace, parseBoard, parseWorkdayDetail, workdayTenantName, atsOfUrl, ATS_LIST,
 } from '../src/core/transform.js';
-import { fetchBoard, runFeed, toOutput, workdayNameFromPage, workdayRobots, EXTRA_FALLBACK_BOARDS, WORKDAY } from '../src/core/feed.js';
+import { fetchBoard, runFeed, toOutput, workdayNameFromPage, workdayRobots, EXTRA_FALLBACK_BOARDS, WORKDAY, DELIVERY } from '../src/core/feed.js';
 import { normalizeInput, companyMatches } from '../src/core/filters.js';
 import { defaultApplyUrl } from '../src/core/index_format.js';
 import { IndexWriter } from '../src/core/index_writer.js';
@@ -430,6 +430,53 @@ test('live mode: a robots-disallowed site is reported as such (the Actor exits w
   assert.equal(out.rows.length, 0);
   assert.equal(s.bodies.length, 0);
   assert.deepEqual(summary.failed_boards, [{ board: 'workday:big.wd1/big', status: null, failure_class: 'blocked', robots: true }]);
+});
+
+// A refusing site is not asked again job after job (2026-12-28: 47 of 51 refusing Workday sites in sample runs stayed
+// refused for the whole run, and every job of theirs asked robots.txt again, twice with the retry).
+test('search mode: a site that refuses (robots.txt 429, or a job answers 429) is not asked again for its other jobs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wd-refused-'));
+  const ROBOTS = 'https://workday.wd5.myworkdayjobs.com/robots.txt';
+  const refuse = (status) => () => { throw Object.assign(new Error(`HTTP ${status}`), { status, failureClass: 'blocked' }); };
+  const run = (extra) => live({ ats: ['workday'] }, { extra, deps: { indexBaseUrl: pathToFileURL(dir).href } });
+  const keep = DELIVERY.refusedHostMs;
+  try {
+    await buildWithWorkday(dir);
+    // robots.txt answers 429: one robots.txt request for the whole site, no job is asked, every row is still delivered.
+    const a = await run({ [ROBOTS]: refuse(429) });
+    assert.equal(a.rows.length, N);
+    assert.ok(a.rows.every((x) => x.description_status === 'unavailable' && x.description_text === null));
+    assert.equal(a.charges, N);
+    assert.equal(a.calls.filter((u) => u === ROBOTS).length, 1, 'robots.txt asked once, not once per job');
+    assert.equal(a.calls.filter((u) => u.includes('/job/')).length, 0);
+    // The jobs under way at that moment (WORKDAY.detailConcurrency) shared the one robots.txt request; the rest never asked.
+    assert.deepEqual([a.summary.description_jobs_failed, a.summary.description_jobs_not_asked], [N, N - WORKDAY.detailConcurrency]);
+
+    // robots.txt allows, the first job answers 429: the jobs already under way finish, no further job is asked.
+    const detailUrls = Object.keys(FX.details).map((path) => workdayDetailUrl(WORKDAY_BOARD, `${boardUrlFor(WORKDAY_BOARD)}${path}`));
+    const b = await run(Object.fromEntries(detailUrls.map((u) => [u, refuse(429)])));
+    const asked = b.calls.filter((u) => u.includes('/job/')).length;
+    assert.ok(asked >= 1 && asked <= WORKDAY.detailConcurrency, `${asked} jobs asked of a site that answers 429`);
+    assert.equal(b.rows.length, N);
+    assert.equal(b.summary.description_jobs_not_asked, N - asked);
+    assert.equal(b.summary.fetch_timing.workday.failed, asked);
+
+    // HTTP 500 on one job is no refusal: the other jobs are asked as before.
+    const c = await run({ [detailUrls[0]]: refuse(500) });
+    assert.equal(c.calls.filter((u) => u.includes('/job/')).length, N);
+    assert.equal(c.summary.description_jobs_not_asked, 0);
+    assert.equal(c.rows.filter((x) => x.description_status === 'included').length, N - 1);
+
+    // Once the pause is over the site is asked again (here: no pause at all -> every job asks, as before; jobs under
+    // way at the same moment share a request).
+    DELIVERY.refusedHostMs = 0;
+    const d = await run({ [ROBOTS]: refuse(429) });
+    assert.equal(d.calls.filter((u) => u === ROBOTS).length, Math.ceil(N / WORKDAY.detailConcurrency));
+    assert.equal(d.summary.description_jobs_not_asked, 0);
+  } finally {
+    DELIVERY.refusedHostMs = keep;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('robots.txt answered with an HTML page (Accept: text/html on Workday) is not a robots file', () => {

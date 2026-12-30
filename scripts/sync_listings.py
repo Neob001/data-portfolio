@@ -15,7 +15,7 @@ from pathlib import Path
 from apify_api import get, put
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMITS = {"title": 60, "seoTitle": 60, "seoDescription": 160, "description": 220}
+LIMITS = {"title": 63, "seoTitle": 60, "seoDescription": 160, "description": 220}
 
 
 def retry(fn, *args):

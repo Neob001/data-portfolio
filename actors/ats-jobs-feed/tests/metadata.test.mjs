@@ -7,7 +7,7 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const actor = JSON.parse(read('.actor/actor.json'));
 
 test('actor.json: Store limits, categories, pricing mention', () => {
-  assert.ok(actor.title.length <= 60, `title ${actor.title.length} chars`);
+  assert.ok(actor.title.length <= 63, `title ${actor.title.length} chars`); // Apify's limit (a 64-character title was refused 2026-12-30)
   assert.ok(actor.description.length <= 220, `description ${actor.description.length} chars`);
   assert.match(actor.description, /\$7 per 1,000 jobs/);
   // Category names already used elsewhere in this repo (valid Apify Store categories).

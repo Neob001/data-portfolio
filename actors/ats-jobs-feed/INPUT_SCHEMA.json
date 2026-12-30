@@ -57,16 +57,18 @@
     "remote": {
       "title": "Remote",
       "type": "string",
-      "description": "remote_only: remote jobs only. onsite_only: excludes jobs marked remote (on-site, hybrid and unspecified remain).",
+      "description": "remote_only: remote jobs only. hybrid_only: jobs marked hybrid only. onsite_only: excludes jobs marked remote (on-site, hybrid and unspecified remain).",
       "editor": "select",
       "enum": [
         "any",
         "remote_only",
+        "hybrid_only",
         "onsite_only"
       ],
       "enumTitles": [
         "Any",
         "Remote only",
+        "Hybrid only",
         "Exclude remote"
       ],
       "default": "any",
@@ -84,6 +86,12 @@
       "title": "Companies",
       "type": "array",
       "description": "Only these companies: company names (\"Datadog\") or board tokens (\"datadog\", \"greenhouse:datadog\").",
+      "editor": "stringList"
+    },
+    "excludeCompanies": {
+      "title": "Exclude companies",
+      "type": "array",
+      "description": "Leave out jobs of these companies: company names (e.g. \"Amazon\") or board tokens, matched the same way as Companies. Useful for dropping staffing agencies or your own company.",
       "editor": "stringList"
     },
     "ats": {
@@ -182,6 +190,24 @@
           "Executive (C-level, SVP, founder)"
         ]
       }
+    },
+    "hasSalary": {
+      "title": "Only jobs with published pay",
+      "type": "boolean",
+      "description": "Keep only jobs whose job board publishes a pay range as data (salary_min / salary_max): about 9% of all jobs, mostly on Ashby, Lever, JazzHR, Recruitee, Personio and Pinpoint. Pay that is only mentioned in the description text does not count for this filter.",
+      "default": false
+    },
+    "minSalary": {
+      "title": "Minimum yearly pay",
+      "type": "integer",
+      "description": "Keep only jobs whose published pay reaches this amount per year, in the job's own currency (combine with Pay currency). The top of the pay range is compared; hourly pay counts as 2,080 hours a year, daily as 260 days, weekly as 52 weeks, monthly as 12 months. Jobs without published pay are left out.",
+      "minimum": 1
+    },
+    "salaryCurrency": {
+      "title": "Pay currency",
+      "type": "string",
+      "description": "Keep only jobs whose published pay is in this currency: a 3-letter code such as USD, EUR, GBP or CAD. Jobs without published pay are left out.",
+      "editor": "textfield"
     },
     "maxResults": {
       "title": "Max results",

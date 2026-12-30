@@ -5,7 +5,7 @@ import { Actor, log } from 'apify';
 import { writeRunSummary } from '../lib/run_summary.js';
 import { loadTracker } from '../lib/incremental.js';
 import { normalizeInput, filterIdentity } from './filters.js';
-import { runFeed, INDEX_BASE_URL } from './feed.js';
+import { runFeed, INDEX_BASE_URL, runTimeoutMessage } from './feed.js';
 import { shouldChargeRunFee } from './run_fee.js';
 import { runTechMode } from './tech_actor_main.js';
 
@@ -64,8 +64,13 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
   try {
     summary = await runFeed(opts, {
       indexBaseUrl: process.env.JOBS_INDEX_URL || INDEX_BASE_URL,
-      pushData: (row) => Actor.pushData(row),
+      pushData: (rows) => Actor.pushData(rows), // one row or a chunk of rows
       charge: (ev) => Actor.charge(ev),
+      // How many more events of this kind the user's charge limit allows (Infinity without a limit): lets the feed
+      // push and charge rows in chunks without pushing a row it cannot charge. null = unknown: row by row.
+      chargeRoom: (eventName) => {
+        try { return Actor.getChargingManager().calculateMaxEventChargeCountWithinLimit(eventName); } catch { return null; }
+      },
       tracker: inc?.tracker ?? null,
       log: (m) => log.info(m),
       aggregators,
@@ -107,6 +112,7 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
     description_boards_failed: summary.description_boards_failed,
     description_jobs_fetched: summary.description_jobs_fetched,
     description_jobs_failed: summary.description_jobs_failed,
+    description_jobs_not_asked: summary.description_jobs_not_asked,
     description_blocks_fetched: summary.description_blocks_fetched,
     description_blocks_failed: summary.description_blocks_failed,
     boards_truncated: summary.boards_truncated,
@@ -115,6 +121,8 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
     ranking_passes: summary.ranking_passes,
     index_scan_ms: summary.index_scan_ms,
     delivery_ms: summary.delivery_ms,
+    fetch_timing: summary.fetch_timing,
+    delivery_batches: summary.delivery_batches,
     index_built_at: summary.index_built_at,
     used_fallback: summary.used_fallback,
     fallback_reason: summary.fallback_reason,
@@ -122,6 +130,8 @@ export async function runJobsActor({ slug, toOptions = normalizeInput, noBoardsM
   });
   if (summary.stop_reason === 'charge_limit') {
     await Actor.exit({ statusMessage: `Charge limit reached after ${summary.rows} jobs` });
+  } else if (summary.stop_reason === 'run_timeout') {
+    await Actor.exit({ statusMessage: runTimeoutMessage(summary.rows, opts.maxResults) });
   } else if (allLiveFailed && summary.rows === 0 && summary.failed_boards.some((b) => b.robots) && summary.failed_boards.every((b) => b.robots || b.status === 404)) {
     // A site whose robots.txt disallows its job pages is never read: an input choice, not an outage.
     const blocked = summary.failed_boards.filter((b) => b.robots).map((b) => b.board);
