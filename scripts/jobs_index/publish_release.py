@@ -147,11 +147,28 @@ class GitHub:
 
     sleep = staticmethod(time.sleep)
 
+    def _again(self, what, send, gone_ok=False):
+        """A delete or rename that GitHub rate-limits (403/429) or fails on its side (5xx) is sent again, up to 3
+        times, after the wait GitHub asks for (at most 2 min). On 2026-12-31 one such answer during the cleanup of old
+        files failed the whole night's run although the new index was already live. gone_ok: a 404 on a repeat means
+        the first attempt did delete the asset."""
+        for attempt in range(4):
+            try:
+                return send()
+            except urllib.error.HTTPError as e:
+                if gone_ok and attempt and e.code == 404:
+                    return None
+                if e.code not in (403, 429, 500, 502, 503, 504) or attempt == 3:
+                    raise
+                wait = min(120, int(e.headers.get("Retry-After") or 0) or 30 * (attempt + 1))
+                print(f"{what}: HTTP {e.code}, retry in {wait} s", flush=True)
+                self.sleep(wait)
+
     def delete(self, asset_id):
-        self.call("DELETE", f"{API}/repos/{self.repo}/releases/assets/{asset_id}")
+        self._again(f"delete asset {asset_id}", lambda: self.call("DELETE", f"{API}/repos/{self.repo}/releases/assets/{asset_id}"), gone_ok=True)
 
     def rename(self, asset_id, name):
-        self.call("PATCH", f"{API}/repos/{self.repo}/releases/assets/{asset_id}", {"name": name})
+        self._again(f"rename asset {asset_id} -> {name}", lambda: self.call("PATCH", f"{API}/repos/{self.repo}/releases/assets/{asset_id}", {"name": name}))
 
     def download(self, asset):
         req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": "factpipe-publisher"})
@@ -195,13 +212,20 @@ def publish(gh, index_dir, log=print):
     gh.rename(new["id"], "manifest.json")
     log(f"manifest.json -> build {bid} ({len(manifest['shards'])} shards, {manifest.get('jobs')} jobs)")
 
-    # 3. drop builds older than the previous one
+    # 3. drop builds older than the previous one. The new index is live at this point, so a failure here must not
+    #    fail the publish: what is left is stale by the same rule at the next publish and is removed then.
     if not previous_ok:
         return bid
-    current = {a["name"]: a for a in gh.assets(rel_id)}
-    for name in stale_assets(current, manifest, previous):
-        gh.delete(current[name]["id"])
-        log(f"deleted stale {name}")
+    stale, done = [], 0
+    try:
+        current = {a["name"]: a for a in gh.assets(rel_id)}
+        stale = stale_assets(current, manifest, previous)
+        for name in stale:
+            gh.delete(current[name]["id"])
+            done += 1
+            log(f"deleted stale {name}")
+    except Exception as e:
+        log(f"cleanup stopped ({e}): {len(stale) - done} old files stay until the next publish; the new index is live")
     return bid
 
 

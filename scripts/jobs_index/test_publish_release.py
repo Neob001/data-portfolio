@@ -144,6 +144,75 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             gh.upload(1, "a.br", b"x", "application/octet-stream")
 
+    def test_rate_limited_or_failing_delete_and_rename_are_sent_again(self):
+        import email.message
+        import urllib.error
+        gh = pr.GitHub("o/r", "t")
+        waits, calls = [], []
+        hdr = email.message.Message()
+        hdr["Retry-After"] = "9"
+        answers = []
+
+        def call(method, url, body=None, ctype=None):
+            calls.append(method)
+            code = answers.pop(0)
+            if code:
+                raise urllib.error.HTTPError(url, code, "x", hdr if code == 403 else email.message.Message(), None)
+        gh.call, gh.sleep = call, waits.append
+        answers[:] = [403, 502, 0]
+        gh.delete(5)
+        self.assertEqual((calls, waits), (["DELETE"] * 3, [9, 60]))
+        calls.clear(), waits.clear()
+        answers[:] = [503, 404]  # the first attempt did delete it
+        gh.delete(5)
+        self.assertEqual((calls, waits), (["DELETE"] * 2, [30]))
+        calls.clear(), waits.clear()
+        answers[:] = [429, 0]
+        gh.rename(5, "manifest.json")
+        self.assertEqual((calls, waits), (["PATCH"] * 2, [30]))
+        for first in ([404], [422], [401], [503, 503, 503, 503], [503, 404, 0]):  # not repeated / given up / 404 only counts for a delete
+            calls.clear(), waits.clear()
+            answers[:] = list(first)
+            with self.assertRaises(urllib.error.HTTPError):
+                (gh.rename(5, "m") if first == [503, 404, 0] else gh.delete(5))
+            self.assertEqual(len(calls), 4 if len(first) == 4 else 2 if len(first) == 3 else 1, first)
+
+    def test_failed_cleanup_does_not_fail_the_publish_and_is_finished_next_time(self):
+        class Flaky(FakeGitHub):
+            stale_deletes_allowed = 2
+
+            def delete(self, asset_id):
+                if self.assets_by_id[asset_id]["name"] != "manifest.json":
+                    if self.stale_deletes_allowed == 0:
+                        raise RuntimeError("HTTP Error 403: rate limit exceeded")
+                    self.stale_deletes_allowed -= 1
+                super().delete(asset_id)
+        gh = Flaky(legacy_release())
+        b1 = pr.publish(gh, build_dir("2026-10-09T03:18:07.165Z"), log=lambda *_: None)
+        b2 = pr.publish(gh, build_dir("2026-10-10T03:18:07.165Z"), log=lambda *_: None)  # removes the 2 it may: legacy leftovers stay
+        logged = []
+        gh.stale_deletes_allowed = 1
+        b3 = pr.publish(gh, build_dir("2026-10-11T03:18:07.165Z"), log=logged.append)  # must not raise
+        self.assertTrue(all(s["file"].startswith(b3) for s in self.live(gh)["shards"]), "the new index is live")
+        self.assertFalse(pr.files_of(self.live(gh)) - gh.names())
+        self.assertTrue(any(n.startswith(b1) for n in gh.names()), "old files are still there")
+        self.assertTrue(any("cleanup stopped" in line and "old files stay until the next publish" in line for line in logged), logged)
+        gh.stale_deletes_allowed = 10 ** 6
+        b4 = pr.publish(gh, build_dir("2026-10-12T03:18:07.165Z"), log=lambda *_: None)
+        self.assertEqual({n.split("-")[0] for n in gh.names()}, {"manifest.json", b3, b4}, "the next publish removes everything older")
+
+        class NoList(FakeGitHub):
+            listed = 0
+
+            def assets(self, rel_id):
+                self.listed += 1
+                if self.listed % 2 == 0:  # the second listing of a publish is the one before the cleanup
+                    raise RuntimeError("HTTP Error 502")
+                return super().assets(rel_id)
+        gh = NoList(legacy_release())
+        pr.publish(gh, build_dir("2026-10-09T03:18:07.165Z"), log=lambda *_: None)
+        self.assertFalse(pr.files_of(self.live(gh)) - gh.names())
+
     def test_aggregator_files_are_published_kept_one_cycle_and_then_removed(self):
         gh = FakeGitHub(legacy_release())
         b1 = pr.publish(gh, add_agg(build_dir("2026-12-05T03:00:00.000Z")), log=lambda *_: None)
