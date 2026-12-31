@@ -350,7 +350,7 @@ test('pacing: unchanged gaps for every platform but Oracle; Oracle is paced per 
   const { hostPacer, HOST_GAP_MS, PER_HOST_GAP_MS, REFUSED_GAP_MS } = await import('../src/core/feed.js');
   // Workday, Lever, Workable, Personio, Teamtailor, JazzHR, Pinpoint: as before this change (owner 2026-12-16: no
   // pacing change that works around refusals; Workday sites do refuse).
-  assert.deepEqual(HOST_GAP_MS, { greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 100 });
+  assert.deepEqual(HOST_GAP_MS, { greenhouse: 0, ashby: 0, recruitee: 0, lever: 1000, workable: 3000, workday: 250, personio: 250, teamtailor: 250, jazzhr: 500, pinpoint: 500, oracle: 100, paylocity: 1000 });
   assert.deepEqual(PER_HOST_GAP_MS, { oracle: 250 }, 'one pod never gets more than the 4 request starts a second it could get before');
   assert.deepEqual(REFUSED_GAP_MS, { oracle: 250 });
   const took = async (fn) => { const t0 = Date.now(); await fn(); return Date.now() - t0; };

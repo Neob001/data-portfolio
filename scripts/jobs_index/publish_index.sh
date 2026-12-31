@@ -26,6 +26,7 @@ _flat_manifest() {
 import json, sys
 m = json.load(open(sys.argv[1]))
 m.pop("agg", None)  # aggregator sources are published by publish_release.py only (GitHub release)
+m.pop("desc", None)  # so are the stored descriptions (their jobs are then delivered without description)
 for i, s in enumerate(m["shards"]):
     ext = s["file"].rsplit(".", 1)[-1]
     s["file"] = f"shard-{i}.jsonl.{ext}"

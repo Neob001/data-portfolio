@@ -4,12 +4,21 @@ import { clean, cleanDescription, snippetOf, normKey, companyKey, decodeEntities
 import { countryCodes } from './geo.js';
 import { parseXml, child, childrenOf, textOf } from './xml.js';
 
-export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'oracle', 'pinpoint'];
+export const ATS_LIST = ['greenhouse', 'lever', 'ashby', 'workable', 'recruitee', 'workday', 'personio', 'teamtailor', 'jazzhr', 'oracle', 'pinpoint', 'paylocity'];
 // Platforms whose boards are career sites rather than documented JSON APIs: robots.txt of the board's host is
 // read (Accept: text/plain) and must allow the paths we read BEFORE any other request to that host.
-export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle'];
+export const ROBOTS_CHECKED_ATS = ['workday', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'oracle', 'paylocity'];
 // Platforms whose list has no descriptions: each delivered job gets one detail call (detailUrlFor / parseJobDetail).
 export const DETAIL_ATS = ['workday', 'oracle'];
+// Platforms whose list is an HTML page without descriptions: the description (and posting date) is on each job's own
+// page, as schema.org JobPosting data (parseJobPage). A delivered job without one gets its page read.
+export const JOB_PAGE_ATS = ['jazzhr', 'paylocity'];
+// Platforms whose descriptions are stored with the index when it is built (manifest.desc, see index_format.js), so an
+// Actor run that delivers their jobs from the index asks the platform nothing: every company of theirs sits on ONE
+// shared host, and one request per delivered job, by every user's run, would all land there. A job of theirs enters
+// the index only once its page was read (index_writer.js addBoard). Live mode (a company the user names) still reads
+// that company's list and job pages, paced and bounded as before.
+export const STORED_DESCRIPTION_ATS = ['paylocity'];
 // Job boards read through their own public API (not an employer's ATS board). Their jobs live in a separate part of
 // the index (manifest.agg, see index_format.js) that only Actors opting in read; ATS_LIST stays employer boards only.
 export const AGGREGATOR_SOURCES = ['himalayas'];
@@ -44,6 +53,8 @@ export const BOARD_PATTERNS = [
   { ats: 'teamtailor', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*(?:\.[a-z]{2})?)\.teamtailor\.com(?:[/?#]|$)/i, skip: TT_RESERVED },
   { ats: 'jazzhr', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*)\.applytojob\.com(?:[/?#]|$)/i, skip: HOSTED_RESERVED },
   { ats: 'pinpoint', rx: /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*)\.pinpointhq\.com(?:[/?#]|$)/i, skip: HOSTED_RESERVED },
+  // Paylocity Recruiting: a company's list page (or its "join our talent community" page), token = the company GUID.
+  { ats: 'paylocity', rx: /^(?:https?:\/\/)?recruiting\.paylocity\.com\/recruiting\/(?:jobs\/all|publicleads\/new)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i },
 ];
 const RESERVED_FIRST_SEGMENT = new Set(['embed', 'v1', 'j', 'api', 'jobs', 'static', 'assets']);
 
@@ -52,11 +63,26 @@ const RESERVED_FIRST_SEGMENT = new Set(['embed', 'v1', 'j', 'api', 'jobs', 'stat
  * and explicit "ats:token" strings such as "greenhouse:gitlab" or "lever:eu:acme".
  */
 export function parseBoardRef(ref) {
+  const b = boardRefOf(ref);
+  return b && SWITCHED_OFF_ATS.has(b.ats) ? null : b;
+}
+
+/**
+ * Platforms that are built but switched off for live reads: parseBoardRef() accepts no board of theirs, so no Actor
+ * reads one from a user's input (a Paylocity address in `companyUrls` is "not a supported board", as before the source
+ * was built). The nightly index build has its own switch (build_index.mjs --paylocity). To switch a platform on: take
+ * it out of this set, run scripts/sync_jobs_core.py and rebuild the Actors.
+ */
+export const SWITCHED_OFF_ATS = new Set(['paylocity']);
+
+/** parseBoardRef() without the SWITCHED_OFF_ATS check. */
+export function boardRefOf(ref) {
   const s = String(ref ?? '').trim();
   if (!s) return null;
-  const explicit = s.match(/^(greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint):(?:(eu):)?([^\s/?#]+)$/i);
+  const explicit = s.match(/^(greenhouse|lever|ashby|workable|recruitee|personio|teamtailor|jazzhr|pinpoint|paylocity):(?:(eu):)?([^\s/?#]+)$/i);
   if (explicit) {
     const ats = explicit[1].toLowerCase();
+    if (ats === 'paylocity') return !explicit[2] && paylocityToken(explicit[3]) ? { ats, token: paylocityToken(explicit[3]) } : null;
     return withRegion({ ats, token: fixCase(ats, decodeURIComponent(explicit[3])) }, explicit[2] && ats === 'lever' ? 'eu' : null);
   }
   if (/\.oraclecloud\.com(?:[:/]|$)|^oracle:|^[a-z0-9][a-z0-9-]*\.fa(?:\.[a-z0-9.-]+)?\//i.test(s)) return parseOracleRef(s);
@@ -72,7 +98,40 @@ export function parseBoardRef(ref) {
   return null;
 }
 const withRegion = (b, region) => (region ? { ...b, region } : b);
-const fixCase = (ats, t) => (['greenhouse', 'recruitee', 'personio', 'teamtailor', 'jazzhr', 'pinpoint'].includes(ats) ? t.toLowerCase() : t);
+const fixCase = (ats, t) => (['greenhouse', 'recruitee', 'personio', 'teamtailor', 'jazzhr', 'pinpoint', 'paylocity'].includes(ats) ? t.toLowerCase() : t);
+
+// ------------------------------------------------------------------ Paylocity Recruiting
+// Every company on Paylocity Recruiting has one public list page on ONE host shared by all of them:
+// https://recruiting.paylocity.com/recruiting/jobs/All/<guid>[/<Company-Name>] (the name part is optional, measured
+// 2026-12-30). The page carries all of the company's open jobs as JSON (`window.pageData = {...}`): title, place,
+// publication date, remote flag; no description. A job's page, /Recruiting/Jobs/Details/<JobId>, has schema.org
+// JobPosting data (description, pay). Token: the company GUID, lowercase. job_id = paylocity:<guid>:<JobId>.
+export const PAYLOCITY_HOST = 'recruiting.paylocity.com';
+const PAYLOCITY_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Company GUID as written anywhere -> the board token (lowercase), or null when it is not a GUID. */
+export function paylocityToken(s) {
+  const t = String(s ?? '').trim();
+  return PAYLOCITY_GUID.test(t) ? t.toLowerCase() : null;
+}
+
+/** Paylocity job number -> its page (the only job address we read or publish). */
+export const paylocityJobUrl = (id) => `https://${PAYLOCITY_HOST}/Recruiting/Jobs/Details/${id}`;
+
+// Platforms whose companies all share ONE host: a refusal (HTTP 403 / 429) is about us, not about one company. The
+// refused request is never repeated, the board's remaining job pages are not asked for, and a run asks the platform
+// nothing more (runFeed). Their requests never follow a redirect either (hostedOpts in feed.js).
+export const SINGLE_HOST_ATS = ['paylocity'];
+
+/**
+ * Paylocity answers a company or a job that no longer exists with a redirect to its "job not found" page (measured
+ * 2026-12-30: HTTP 302, Location /Recruiting/Jobs/JobNotFound). Redirects are never followed; this one means "gone".
+ * `e`: the error of a request made with noRedirect (its .status and .location).
+ */
+export const paylocityGone = (e) => e?.status >= 300 && e?.status < 400 && /\/jobnotfound(?:[/?#]|$)/i.test(String(e?.location ?? ''));
+
+/** Is this HTML a Paylocity job page (its pageData names the job)? A page that is neither that nor JobPosting data is not one of theirs. */
+export const isPaylocityJobPage = (html) => typeof paylocityPageData(html)?.jobTitle === 'string';
 
 export function boardKey({ ats, token, region }) {
   return `${ats}${region ? `:${region}` : ''}:${String(token).toLowerCase()}`;
@@ -298,6 +357,7 @@ export function boardHost(board) {
   if (board.ats === 'teamtailor') return !t.includes('.') || TT_REGIONAL.test(t) ? `${t}.teamtailor.com` : t;
   if (board.ats === 'jazzhr') return `${t}.applytojob.com`;
   if (board.ats === 'pinpoint') return `${t}.pinpointhq.com`;
+  if (board.ats === 'paylocity') return PAYLOCITY_HOST; // one host for every company
   return null;
 }
 
@@ -317,6 +377,8 @@ export function robotsPathsFor(board) {
   // (single postings a tenant disallows are dropped job by job, see jobPathsFor).
   if (board.ats === 'jazzhr') return ['/apply', '/apply/'];
   if (board.ats === 'pinpoint') return ['/postings.json', '/en/postings/', '/postings/'];
+  // Paylocity: the company's list page and the job pages (path case as the site links them).
+  if (board.ats === 'paylocity') return [`/recruiting/jobs/All/${String(board.token).toLowerCase()}`, '/Recruiting/Jobs/Details/'];
   return [];
 }
 
@@ -338,6 +400,7 @@ export function apiUrlFor({ ats, token, region }) {
   if (ats === 'himalayas') return HIMALAYAS_API;
   if (ats === 'jazzhr') return `https://${boardHost({ ats, token })}/apply`;
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/postings.json`;
+  if (ats === 'paylocity') return `https://${PAYLOCITY_HOST}/recruiting/jobs/All/${String(token).toLowerCase()}`;
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/xml`;
   if (ats === 'teamtailor') return `https://${boardHost({ ats, token })}/jobs.rss`;
   if (ats === 'oracle') { // short form for source_url; the requests themselves are oracleListUrl / oracleDetailUrl
@@ -361,6 +424,7 @@ export function boardUrlFor({ ats, token, region }) {
   if (ats === 'himalayas') return `https://himalayas.app/companies/${encodeURIComponent(token)}/jobs`;
   if (ats === 'jazzhr') return `https://${boardHost({ ats, token })}/apply`;
   if (ats === 'pinpoint') return `https://${boardHost({ ats, token })}/`;
+  if (ats === 'paylocity') return `https://${PAYLOCITY_HOST}/recruiting/jobs/All/${String(token).toLowerCase()}`;
   if (ats === 'personio') return `https://${boardHost({ ats, token })}/`;
   if (ats === 'teamtailor') return `https://${boardHost({ ats, token })}/jobs`;
   if (ats === 'greenhouse') return `https://job-boards.greenhouse.io/${token}`;
@@ -386,6 +450,7 @@ export function atsOfUrl(url) {
   if (/^https?:\/\/[^/?#]+\.oraclecloud\.com[:/]/.test(u)) return 'oracle';
   if (/\.applytojob\.com\/|\/\/app\.jazz\.co\//.test(u)) return 'jazzhr';
   if (/\.pinpointhq\.com\//.test(u)) return 'pinpoint';
+  if (/^https?:\/\/recruiting\.paylocity\.com\//i.test(u)) return 'paylocity';
   if (/\.jobs\.personio\.(?:de|com)\//.test(u)) return 'personio';
   // Teamtailor custom domains are recognised by the feed path.
   if (/\.teamtailor\.com\/|\/jobs\.rss(?:[?#]|$)/.test(u)) return 'teamtailor';
@@ -934,6 +999,70 @@ function pinpoint(board, p, companyName) {
   });
 }
 
+/**
+ * Paylocity list page HTML -> the object of its `window.pageData = {...};` script, or null when the page has none
+ * (not a Paylocity list page: an error page, a page that asks for something else first).
+ */
+export function paylocityPageData(html) {
+  const s = String(html ?? '');
+  const m = s.match(/window\.pageData\s*=\s*\{/);
+  if (!m) return null;
+  const start = m.index + m[0].length - 1;
+  const end = s.indexOf('</script', start);
+  if (end < 0) return null;
+  try {
+    const d = JSON.parse(s.slice(start, end).trim().replace(/;$/, ''));
+    return d && typeof d === 'object' && !Array.isArray(d) ? d : null;
+  } catch { return null; }
+}
+
+/** Company name of a Paylocity list page (pageData.ModuleTitle), or null. */
+export const paylocityName = (data, html = '') => clean(typeof data?.ModuleTitle === 'string' ? data.ModuleTitle : null)
+  || clean(decodeEntities(String(html).match(/<title>\s*([^<]{1,200}?)\s+-\s+Job Opportunities\s*<\/title>/i)?.[1] || '')) || null;
+
+/**
+ * One entry of pageData.Jobs -> output record, or null: no job number or title, or a posting for the company's own
+ * staff (IsInternal). Only the named fields below are read. The office's street address and postcode (JobLocation.
+ * Address, Zip) are not copied; a place the company chose not to show (ShouldDisplayLocation false) gives its country
+ * only. Any other field the list may carry (a recruiter, a hiring manager, a contact) is never copied.
+ * IsRemote is what the job page shows as "Fully Remote" (measured 2026-12-30); IndeedRemoteType is not read (its
+ * values 1 and 2 both occur with IsRemote true).
+ */
+function paylocity(board, j, companyName) {
+  if (!j || typeof j !== 'object' || j.IsInternal === true) return null;
+  const id = /^[1-9]\d{0,14}$/.test(String(j.JobId ?? '')) ? String(j.JobId) : null;
+  if (!id || !clean(j.JobTitle)) return null;
+  const loc = j.JobLocation && typeof j.JobLocation === 'object' ? j.JobLocation : {};
+  const shown = j.ShouldDisplayLocation !== false;
+  // As the job page writes it: "City, State"; a location without a city has its area in Metro ("St Louis"). The
+  // company's own label of the place (LocationName: "Main Office", "Remote Worker") is only the last resort.
+  const str = (x) => clean(typeof x === 'string' ? x : null);
+  const place = [str(loc.City) || str(loc.Metro), str(loc.State)].filter(Boolean).join(', ') || str(j.LocationName);
+  const url = paylocityJobUrl(id);
+  const hints = typeof loc.Country === 'string' && loc.Country.trim() ? [loc.Country] : [];
+  const job = finish(board, {
+    id,
+    title: j.JobTitle,
+    company_name: companyName,
+    department: typeof j.HiringDepartment === 'string' && !/^unspecified$/i.test(j.HiringDepartment.trim()) ? j.HiringDepartment : null,
+    team: null,
+    employment_type: null,
+    workplace_type: j.IsRemote === true ? 'remote' : null,
+    locations: shown && place ? [place] : [],
+    country_hints: hints,
+    posted_at: j.PublishedDate,
+    updated_at: null,
+    job_url: url,
+    apply_url: url,
+    description_text: null,
+  });
+  // The list names the place's country itself: nothing is guessed from the place name ("Ontario, CA" is in California,
+  // "Ottawa, KS" in Kansas). Without a country it can read, the usual reading of the place name stands.
+  const named = countryCodes([], hints);
+  if (named.length) job.country_codes = named;
+  return job;
+}
+
 // ------------------------------------------------------------------ Himalayas (remote job board, public JSON API)
 const HIMALAYAS_JOB_URL = /^https:\/\/himalayas\.app\/companies\/([a-z0-9][a-z0-9-]*)\/jobs\/([a-z0-9][a-z0-9-]*)\/?$/i;
 const HIMALAYAS_SENIORITY = { 'entry-level': 'entry', entry: 'entry', junior: 'entry', 'mid-level': 'mid', mid: 'mid', lead: 'lead',
@@ -1035,12 +1164,19 @@ export function parseJobPostingLd(html) {
 }
 
 /**
- * One job page of a JazzHR / Pinpoint board -> parseJobPostingLd() result. Some JazzHR companies publish no
+ * One job page of a JazzHR / Pinpoint / Paylocity board -> parseJobPostingLd() result. Some JazzHR companies publish no
  * JobPosting data (measured 2026-11-16: 30 of 61 pages on 5 boards); their job page still shows the description in
  * its #job-description block, which is then the only field taken. null when neither is there.
  */
 export function parseJobPage(ats, html) {
   const ld = parseJobPostingLd(html);
+  if (ats === 'paylocity') {
+    // Without JobPosting data: the text sections of the page. Both ways the text opens with the page's own section
+    // heading "Description", which is not part of the job's text.
+    const d = ld || paylocityJobPageText(html);
+    if (d?.description_text) d.description_text = d.description_text.replace(/^\s*Description\s*\n+/, '') || null;
+    return d;
+  }
   if (ld || ats !== 'jazzhr') return ld;
   const s = String(html || '');
   const i = s.search(/<div[^>]*\bid=["']job-description["'][^>]*>/i);
@@ -1048,6 +1184,28 @@ export function parseJobPage(ats, html) {
   const rest = s.slice(i).replace(/^<div[^>]*>/i, '');
   const end = rest.search(/<div[^>]*(?:resumator-mobile-apply-wrapper|id=["']job-application-form-container["'])/i);
   const text = cleanDescription(end < 0 ? rest.slice(0, 200000) : rest.slice(0, end));
+  return text ? { description_text: text } : null;
+}
+
+/**
+ * A Paylocity job page without JobPosting data (measured 2026-12-30: 2 of 29 pages, both jobs whose location has no
+ * city) -> { description_text } from the sections the page shows ("Description", "Requirements", "Salary
+ * Description": a heading div followed by the text), or null when the page has no such section (not a job page).
+ */
+export function paylocityJobPageText(html) {
+  const s = String(html ?? '');
+  const from = s.search(/<div[^>]*\bclass=["'][^"']*\bjob-preview-details\b/i);
+  if (from < 0) return null;
+  let rest = s.slice(from, from + 400000);
+  const end = rest.search(/<div[^>]*\bclass=["'][^"']*\bpreview-bottom-apply-btn\b|<footer\b|<script\b/i);
+  if (end >= 0) rest = rest.slice(0, end);
+  const parts = rest.split(/<div[^>]*\bclass=["'][^"']*\bjob-listing-header\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i).slice(1);
+  const sections = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const head = plainField(parts[i]);
+    if (clean(String(parts[i + 1]).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' '))) sections.push(`<p><strong>${escHtml(head || '')}</strong></p>${parts[i + 1]}`);
+  }
+  const text = sections.length ? cleanDescription(sections.join('\n')) : null;
   return text ? { description_text: text } : null;
 }
 
@@ -1070,7 +1228,9 @@ export function mergeJobDetail(job, detail) {
     out.description_snippet = snippetOf(detail.description_text);
   }
   if (!out.locations?.length && detail.locations?.length) out.locations = detail.locations;
-  out.country_codes = [...new Set([...(job.country_codes || []), ...countryCodes(out.locations || [], detail.country_hints || [])])].sort();
+  // Paylocity: the list names the country of the place (paylocity()), so the place name is not read again for one.
+  const named = job.ats === 'paylocity' && job.country_codes?.length;
+  out.country_codes = [...new Set([...(job.country_codes || []), ...countryCodes(named ? [] : out.locations || [], detail.country_hints || [])])].sort();
   if ((!job.workplace_type || job.workplace_type === 'unknown') && detail.workplace_type) {
     out.workplace_type = detail.workplace_type;
     out.remote = remoteFlag(detail.workplace_type);
@@ -1169,6 +1329,21 @@ export function parseBoard(board, response, { fetchedAt = new Date() } = {}) {
       if (job && job.title && job.job_url) jobs.push(job);
     }
     return { company_name: companyName, jobs };
+  }
+  if (ats === 'paylocity') {
+    // The list page: without its pageData script, or with one that names no job list, it is not a company's list page.
+    const data = typeof response === 'string' ? paylocityPageData(response) : null;
+    if (!data || !Array.isArray(data.Jobs)) throw schemaError(ats, token);
+    companyName = paylocityName(data, response);
+    const jobs = [];
+    let internal = 0;
+    for (const raw of data.Jobs) {
+      let job = null;
+      if (raw?.IsInternal === true) internal += 1;
+      try { job = paylocity(board, raw, companyName); } catch { job = null; }
+      if (job && job.title && job.job_url) jobs.push(job);
+    }
+    return { company_name: companyName, jobs: mergeSameJobId(jobs), items: data.Jobs.length, internal };
   }
   if (ats === 'pinpoint') {
     let body = response;

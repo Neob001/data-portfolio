@@ -18,6 +18,15 @@
 //   desc file (brotli / gzip JSON lines): ["<job_id>", "<description_text>"], 4,000 jobs per file, newest first.
 // An Actor that opts in (runFeed deps.aggregators) reads them through withAggregators().
 //
+// Stored descriptions (transform.js STORED_DESCRIPTION_ATS, e.g. paylocity: one shared host for every company). Their
+// jobs are ordinary rows of `shards` and the directory; the full descriptions are stored next to the shards, and an
+// Actor run reads them there instead of asking the platform:
+//   manifest.desc = { "<ats>": { jobs, block_jobs, bytes, left_out_no_description, files: [file, ...] } }
+//   each slim record of that ATS has "d": index into manifest.desc[<ats>].files
+//   desc file: the same JSON lines as above, ["<job_id>", "<description_text>"]; a file holds jobs of one posted-date
+//   band (at most block_jobs of them, a company's jobs together), so a run going band by band reads no file twice.
+// Every row of such an ATS has its description in its block: a job whose page was not read yet is not in the index.
+//
 // A shard holds one ATS and one posted-date band, so the Actor can skip whole shards for the
 // `ats`, `postedWithinDays`, `sinceLastRun` and `companies` filters.
 import { companyMatches } from './filters.js';

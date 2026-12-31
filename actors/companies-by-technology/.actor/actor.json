@@ -91,7 +91,8 @@
               "teamtailor",
               "jazzhr",
               "oracle",
-              "pinpoint"
+              "pinpoint",
+              "paylocity"
             ],
             "description": "Applicant tracking system (ATS) of that board"
           },

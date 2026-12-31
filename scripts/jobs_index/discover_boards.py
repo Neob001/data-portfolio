@@ -68,6 +68,12 @@ HOSTS = [
     # CandidateExperience/<lang>/sites/<site>/... Token: "<pod>.fa.<region>/<site>", site = the site number (CX_1) or the
     # site's own URL name ("jobsearch"), which validate_boards.py resolves to its number.
     ('oracle', '*.oraclecloud.com', 'com,oraclecloud,', 'oracle', None),
+    # Paylocity Recruiting (owner APPROVE 2026-12-30; built, switched off): every company's job list is on one host,
+    # recruiting.paylocity.com/recruiting/jobs/All/<guid>[/<Company-Name>]; its "join our talent community" page
+    # (/Recruiting/PublicLeads/New/<guid>) carries the same GUID. Token: the GUID, lowercase. Not in the nightly
+    # discover step (its --ats list names the platforms); validate_boards.py reads Paylocity only with --paylocity.
+    ('paylocity', 'recruiting.paylocity.com/recruiting/jobs/all/*', 'com,paylocity,recruiting)/recruiting/jobs/all/', 'paylocity', None),
+    ('paylocity', 'recruiting.paylocity.com/recruiting/publicleads/new/*', 'com,paylocity,recruiting)/recruiting/publicleads/new/', 'paylocity', None),
 ]
 
 RESERVED = {
@@ -97,6 +103,7 @@ WORKDAY_SITE_HOST_RX = re.compile(r'^(wd\d{1,3})\.myworkdaysite\.com$')
 ORACLE_HOST_RX = re.compile(r'^([a-z0-9][a-z0-9-]{0,62}\.fa(?:\.[a-z0-9-]{1,30}){0,2})\.oraclecloud\.com$')
 ORACLE_PATH_RX = re.compile(r'^/hcmUI/CandidateExperience/(?:[A-Za-z-]{2,10}/)?sites/([^/?#]+)', re.I)
 ORACLE_SITE_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$')
+PAYLOCITY_PATH_RX = re.compile(r'^/recruiting/(?:jobs/all|publicleads/new)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:/|$)', re.I)
 LOCALE_RX = re.compile(r'^[a-z]{2}(?:-[a-z]{2,4})?$', re.I)
 SITE_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$')
 
@@ -141,6 +148,15 @@ HOST_RX = {
     'teamtailor': re.compile(r'^([a-z0-9][a-z0-9-]{0,62}(?:\.[a-z]{2})?)\.teamtailor\.com$'),
     'pinpoint': re.compile(r'^([a-z0-9][a-z0-9-]{0,62})\.pinpointhq\.com$'),
 }
+
+
+def paylocity_token(host, path):
+    """'recruiting.paylocity.com', '/Recruiting/Jobs/All/<GUID>/Acme-Inc' -> the company GUID, lowercase; None for any
+    other host or path (job pages, apply pages and the old numeric list addresses name no company GUID)."""
+    if host != 'recruiting.paylocity.com':
+        return None
+    m = PAYLOCITY_PATH_RX.match(path or '')
+    return m.group(1).lower() if m else None
 
 
 def host_token(ats, host):
@@ -188,6 +204,8 @@ def extract_token(ats, kind, url):
         return workday_token((p.hostname or '').lower(), [s for s in p.path.split('/') if s])
     if kind == 'oracle':
         return oracle_token((p.hostname or '').lower(), p.path)
+    if kind == 'paylocity':
+        return paylocity_token((p.hostname or '').lower(), p.path)
     if kind == 'host':
         return host_token(ats, (p.hostname or '').lower())
     if kind == 'subdomain':

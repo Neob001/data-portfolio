@@ -106,7 +106,8 @@
               "teamtailor",
               "jazzhr",
               "oracle",
-              "pinpoint"
+              "pinpoint",
+              "paylocity"
             ],
             "description": "ATS of that board"
           },
