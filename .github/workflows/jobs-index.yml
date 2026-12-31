@@ -73,9 +73,12 @@ jobs:
       # --budget-min 120: after two hours no further board is started; the rest keep their last result and come first the
       # next night. On 2026-12-24 the weekly batch that had taken 99 min (12-10) and 169 min (12-17) ran into the
       # 180-minute step limit, and that night had no index. The step limit stays as the last line of defence.
+      # Paylocity (--paylocity, owner approval 2026-12-31 for the first fill): one host for every company, one request a
+      # second, at most 500 never-checked companies a night (--paylocity-max-new), a refusal (HTTP 403 / 429) ends its
+      # queue for the run. To undo, take the two Paylocity options out here and the four in the build step.
       - name: Refresh board validation
         timeout-minutes: 180
-        run: python3 validate_boards.py --max-age-hours 150 --max-new 1500 --budget-min 120
+        run: python3 validate_boards.py --max-age-hours 150 --max-new 1500 --budget-min 120 --paylocity --paylocity-max-new 500
 
       # Workday since 2026-11-16 answers robots.txt with HTTP 429 to cloud IPs (GitHub runners, Apify), 200 to the owner's
       # Mac. scripts/jobs_index/workday_local.sh reads every Workday site there (same code + robots.txt rule + pacing) and
@@ -112,12 +115,18 @@ jobs:
       # Himalayas reader (--himalayas) off since the owner's decision of 2026-12-16: no Actor reads its part of the index.
       # Oracle Recruiting Cloud (--oracle) on since 2026-12-19 (owner approval 2026-12-17): newest 2,000 jobs per site, own
       # queue, 60 min. To undo, take the three --oracle options out; the Actors need no rebuild.
+      # Paylocity first fill (--paylocity --paylocity-hold, owner approval 2026-12-31): company lists and job pages are
+      # read and kept in state/hosted/paylocity.json.gz, and NOTHING of it goes into the index or the carry file; the
+      # Actors have the platform switched off. Own queue, one request start a second: lists for 25 min, job pages until
+      # minute 50, so at most 3,000 requests a night here and about 500 in the site check above. About 21,000 job pages
+      # at 1,500 a night = about two weeks. Switching on (dropping --paylocity-hold, SWITCHED_OFF_ATS in the Actors,
+      # paylocity in --emit-ats, --paylocity in jobs-index-midday.yml) needs the owner's OK and goes together.
       # --emit-boards carry/boards.jsonl.gz --emit-ats ...: the boards of the five platforms that only this build reads
       # are also written to a file. The second daily build (jobs-index-midday.yml) adds them from that file and reads
       # only Greenhouse, Lever, Ashby and Recruitee again.
       - name: Build slim index
         timeout-minutes: 200
-        run: mkdir -p carry && node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 120 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --oracle --oracle-max-jobs 2000 --oracle-budget-min 60 --fetch-budget-min 150 --emit-boards carry/boards.jsonl.gz --emit-ats oracle,personio,teamtailor,pinpoint,jazzhr
+        run: mkdir -p carry && node --max-old-space-size=6144 build_index.mjs --codec br --workday-max-jobs 500 --workday-site-budget-s 90 --workday-budget-min 100 --personio-budget-min 120 --teamtailor-budget-min 45 --teamtailor-max-jobs 1000 --jazzhr-budget-min 80 --pinpoint-budget-min 30 --jazzhr-max-details 15 --pinpoint-max-details 10 --boards-from workday_boards.jsonl.gz --boards-from-max-age-h 168 --oracle --oracle-max-jobs 2000 --oracle-budget-min 60 --paylocity --paylocity-hold --paylocity-budget-min 50 --paylocity-list-budget-min 25 --fetch-budget-min 150 --emit-boards carry/boards.jsonl.gz --emit-ats oracle,personio,teamtailor,pinpoint,jazzhr
 
       - name: Save validation state
         if: always()
