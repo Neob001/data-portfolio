@@ -917,6 +917,9 @@ def main():
     ap.add_argument('--max-new', type=int, default=0,
                     help='per ATS, check at most N never-checked candidates this run (0 = all); the rest wait for '
                          'the next run. Lets the nightly workflow work through workday_candidates.json incrementally.')
+    ap.add_argument('--paylocity-max-new', type=int, default=0,
+                    help='Paylocity only: check at most N never-checked companies this run (0 = --max-new applies). '
+                         'Keeps the nightly number of requests to the one Paylocity host small while the list is new.')
     ap.add_argument('--paylocity', action='store_true',
                     help='also check Paylocity Recruiting companies (paylocity_candidates.json and the Paylocity boards in '
                          'boards.json). Without this flag no Paylocity host is contacted, even with --ats paylocity or --tokens.')
@@ -967,6 +970,9 @@ def main():
         log(f'{ats}: skipped, rate-limit ban until {time.strftime("%Y-%m-%d %H:%M", time.gmtime(until))} UTC')
     per_ats = {}
     new_count = {}
+
+    def max_new(ats):  # never-checked candidates of this platform per run (0 = all)
+        return args.paylocity_max_new if ats == 'paylocity' and args.paylocity_max_new > 0 else args.max_new
     for (ats, low, region), tok in sorted(todo.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
         if ats in gated_off:
             gated[ats] = gated.get(ats, 0) + 1
@@ -991,16 +997,16 @@ def main():
             r'robots\.txt (HTTP (404|410|429|5\d\d)\b|unreachable)', prev.get('reason') or '')
         if prev and prev.get('ts', 0) >= fresh and prev.get('status') in final and not stale_robots:
             continue
-        if prev is None and args.max_new:
+        if prev is None and max_new(ats):
             new_count[ats] = new_count.get(ats, 0) + 1
-            if new_count[ats] > args.max_new:
+            if new_count[ats] > max_new(ats):
                 continue
         per_ats.setdefault(ats, []).append((tok, region))
     if gated:
         log('switched off, not checked (no request to their hosts):', {a: f'{n} candidates and boards, needs --{GATED[a]}' for a, n in gated.items()})
-    deferred = {a: n - args.max_new for a, n in new_count.items() if args.max_new and n > args.max_new}
+    deferred = {a: n - max_new(a) for a, n in new_count.items() if n > max_new(a)}
     if deferred:
-        log('never-checked candidates left for later runs (--max-new):', deferred)
+        log('never-checked candidates left for later runs (--max-new, --paylocity-max-new):', deferred)
     # With a time limit on the sweep every platform reads its longest-unchecked boards first: what one night leaves
     # behind is first the next night, whatever its place in the alphabet.
     for ats in (per_ats if args.budget_min else COOLDOWN_ATS):

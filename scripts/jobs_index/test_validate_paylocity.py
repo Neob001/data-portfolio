@@ -197,9 +197,22 @@ class PaylocityTest(unittest.TestCase):
         self.assertGreater(len(c['paylocity']), 3000)
         self.assertEqual([t for t in c['paylocity'] if d.paylocity_token('recruiting.paylocity.com', f'/recruiting/jobs/All/{t}') != t], [])
         self.assertEqual(len(set(c['paylocity'])), len(c['paylocity']))
-        for name in ('jobs-index.yml', 'jobs-index-midday.yml'):
-            with open(os.path.join(HERE, '..', '..', '.github', 'workflows', name), encoding='utf-8') as f:
-                self.assertNotIn('paylocity', f.read().lower(), name)
+        # The second daily build never reads Paylocity. The nightly workflow may check and read it only for the first
+        # fill: every build_index.mjs line that has --paylocity also has --paylocity-hold (nothing reaches the index),
+        # and no --emit-ats list names it. (The Actors' side of the switch: tests/paylocity_gate.test.mjs.)
+        wf = os.path.join(HERE, '..', '..', '.github', 'workflows')
+        with open(os.path.join(wf, 'jobs-index-midday.yml'), encoding='utf-8') as f:
+            self.assertNotIn('paylocity', f.read().lower())
+        with open(os.path.join(wf, 'jobs-index.yml'), encoding='utf-8') as f:
+            for line in f:
+                if line.lstrip().startswith('#') or 'paylocity' not in line.lower():
+                    continue
+                if 'build_index.mjs' in line:
+                    self.assertIn('--paylocity-hold', line)
+                    self.assertNotRegex(line, r'--emit-ats \S*paylocity')
+                else:
+                    self.assertIn('validate_boards.py', line, 'only the site check and the held build read Paylocity')
+                    self.assertRegex(line, r'--paylocity-max-new [1-9]\d{0,2}(?!\d)', 'at most 999 new companies a night')
 
     # ---------------------------------------------------------------- with --paylocity
     def test_with_the_flag_robots_once_then_one_list_per_company(self):
@@ -304,6 +317,25 @@ class PaylocityTest(unittest.TestCase):
         self.assertEqual({r['status'] for r in last.values()}, {404})
         self.assertEqual(boards, [], 'a company that is gone leaves boards.json')
         self.assertFalse(any(u.endswith('JobNotFound') for u in self.net.calls))
+
+    def test_paylocity_has_its_own_limit_of_new_companies_per_run(self):
+        tokens = [guid(n) for n in range(1, 8)]
+        self.world({t: LIST for t in tokens}, tokens)
+        boards, last = self.sweep('--paylocity', '--max-new', '1500', '--paylocity-max-new', '3')
+        self.assertEqual(self.net.calls, [f'{HOST}/robots.txt'] + [f'{HOST}/recruiting/jobs/All/{guid(n)}' for n in (1, 2, 3)])
+        self.assertTrue(any("{'paylocity': 4}" in line for line in self.logged), self.logged)
+        self.net.calls.clear()
+        boards, last = self.sweep('--paylocity', '--max-new', '1500', '--paylocity-max-new', '3')  # the next night: the next three
+        self.assertEqual([u for u in self.net.calls if '/jobs/All/' in u], [f'{HOST}/recruiting/jobs/All/{guid(n)}' for n in (4, 5, 6)])
+        self.assertEqual(len(boards), 6)
+        self.net.calls.clear()
+        boards, last = self.sweep('--paylocity', '--max-new', '2')  # without its own limit --max-new applies
+        self.assertEqual([u for u in self.net.calls if '/jobs/All/' in u], [f'{HOST}/recruiting/jobs/All/{guid(7)}'])
+        self.net.calls.clear()
+        self.world({t: LIST for t in tokens}, tokens)
+        os.remove(v.CHECKPOINT)
+        self.sweep('--max-new', '1500', '--paylocity-max-new', '3')  # the limit is no switch
+        self.assertEqual(self.net.paylocity(), [])
 
     def test_sweep_time_limit_still_works(self):
         tokens = [guid(n) for n in range(1, 401)]

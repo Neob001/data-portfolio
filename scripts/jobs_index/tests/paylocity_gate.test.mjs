@@ -343,9 +343,15 @@ describe('Paylocity: order, state and addresses', () => {
     assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n').map((l) => l.slice(l.indexOf(' ') + 1)), urls.slice(5).map((u) => `manual ${u}`), 'only the three kinds reach the network');
   });
 
-  it('the workflows do not switch Paylocity on', () => {
-    for (const f of ['jobs-index.yml', 'jobs-index-midday.yml']) {
-      assert.doesNotMatch(readFileSync(url(`../../../.github/workflows/${f}`), 'utf8'), /paylocity/i, f);
+  it('while the Actors have Paylocity switched off, the workflows put none of it into the index', async () => {
+    const { SWITCHED_OFF_ATS } = await import('../../../actors/ats-jobs-feed/src/core/transform.js');
+    assert.ok(SWITCHED_OFF_ATS.has('paylocity'), 'when Paylocity is switched on in the Actors, this test and the hold go together');
+    assert.doesNotMatch(readFileSync(url('../../../.github/workflows/jobs-index-midday.yml'), 'utf8'), /paylocity/i, 'the second daily build never reads it');
+    const lines = readFileSync(url('../../../.github/workflows/jobs-index.yml'), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#') && /paylocity/i.test(l));
+    for (const l of lines.filter((x) => x.includes('build_index.mjs'))) {
+      assert.match(l, /--paylocity-hold(\s|$)/, 'the nightly build may read Paylocity only with the hold');
+      assert.doesNotMatch(l, /--emit-ats \S*paylocity/, 'and hands none of it to the second daily build');
     }
+    for (const l of lines.filter((x) => !x.includes('build_index.mjs'))) assert.match(l, /validate_boards\.py/, 'nothing else reads Paylocity');
   });
 });
