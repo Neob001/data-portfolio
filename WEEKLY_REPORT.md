@@ -53,7 +53,7 @@ Figures by day: state/console_jobs_feed_2027-01-02.md. There is no RapidAPI list
 | 01-01 | 772,045 | 1,340 | 100,860 |
 | **Day 30: 01-02 (newest)** | **778,605** | **1,425** | **107,849** |
 
-Workday jobs are counted after duplicates are removed (before: 110,207 on 01-01, 117,689 on 01-02). Himalayas rows in both builds: 0; the source has been off since 12-16. Oracle, in the index since 12-19, is 205,837 of the 778,605 jobs; all other sources together are 572,768.
+Workday jobs are counted after duplicates are removed (before: 110,207 on 01-01, 117,689 on 01-02); the day-20 figure did not state its basis and is taken to be the same. Himalayas rows in both builds: 0; the source has been off since 12-16. Oracle, in the index since 12-19, is 205,837 of the 778,605 jobs; all other sources together are 572,768.
 
 Mac read of Workday, last 7 finished reads in history.log (the 17:00 JST "SKIP" lines are left out; today's read was still running):
 
@@ -72,7 +72,7 @@ Every run stops at its limit of 500 refused answers. The large-sites-first read 
 What the numbers show:
 - The Bronze median fell to 155 a day after 12-24, from 373 in 12-11 to 12-23 and 320 in November. Bronze paying users did not fall (6.4 a day, 6.3 before); each run returned less, 8.9 results on average against 17.5.
 - Large Silver buying did not return. December had 807 Silver results in eight days, the largest day 200; November had 20,274, nearly all on 11-03, 11-10 and 11-27.
-- Gold is new: 1,634 results in December from one user, and 591 on 01-01 from two users.
+- Gold buying grew from 93 results in November to 1,634 in December, all from one user, and 591 on 01-01 from two users.
 - December revenue is 18% below November. Bronze brought $32.87 more, of which $25.17 is the one burst of 12-10; Silver brought $58.49 less.
 - The index is 14,633 jobs (1.8%) smaller than on day 20 and 134,546 (14.7%) smaller than on 12-04. Workday has 414 fewer sites and 5,780 fewer jobs than on day 20.
 
